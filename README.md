@@ -40,11 +40,9 @@ The fix is not permanent: no BIOS or firmware file is changed. Only the [GPU mod
 
 Everything else uses only what comes with Windows and the laptop's firmware. No GIGABYTE software is needed.
 
-<!-- Support section: add the page address, then remove these comment marks.
 ## Support
 
-The app is free. If it helped you, you can [support it on Ko-fi](https://ko-fi.com/YOUR_NAME).
--->
+The app is free. If it helped you, you can [support me on Donatello](https://donatello.to/YehorTK).
 
 ## Modes
 
