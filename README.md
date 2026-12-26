@@ -35,7 +35,7 @@ The fix is not permanent: no BIOS or firmware file is changed. Only the [GPU mod
 | Component | Used for | Included here | License |
 |---|---|---|---|
 | [PawnIO](https://pawnio.eu) by namazso | signed driver for access to the CPU limit and the EC | no, install it yourself | [GPL-2.0-or-later with an exception](https://github.com/namazso/PawnIO) |
-| [PawnIO.Modules](https://github.com/namazso/PawnIO.Modules) by namazso | `IntelMSR.bin` and `LpcACPIEC.bin`, unmodified signed modules | yes | LGPL-2.1-or-later |
+| [PawnIO.Modules](https://github.com/namazso/PawnIO.Modules) by namazso | `IntelMSR.bin` and `LpcACPIEC.bin`, unmodified signed modules | yes | [LGPL-2.1-or-later](licenses/LGPL-2.1.txt) |
 | NVIDIA driver (NVML and NVAPI) | GPU sensors, power and clock | no, comes with the driver | NVIDIA's own |
 
 Everything else uses only what comes with Windows and the laptop's firmware. No GIGABYTE software is needed.
@@ -128,3 +128,7 @@ The previous version is kept as `A16Control.previous.exe`. Settings and logs are
 - Sleep and resume
 - The overlay in games with BattlEye
 - "100 % once" charging
+
+## License
+
+The code of A16 Control is under the [MIT license](LICENSE). The two PawnIO modules, `IntelMSR.bin` and `LpcACPIEC.bin`, are not part of that: they are copyright namazso and under the [LGPL 2.1 or later](licenses/LGPL-2.1.txt). Their source code is at [PawnIO.Modules](https://github.com/namazso/PawnIO.Modules).
