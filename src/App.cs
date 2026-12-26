@@ -1,11 +1,13 @@
 // Window, tray icon and settings.
-using System; using System.Collections.Generic; using System.Drawing; using System.Drawing.Drawing2D; using System.IO; using System.Reflection; using System.Security.Principal; using System.Threading; using System.Windows.Forms;
-[assembly: AssemblyTitle("A16 Control")] [assembly: AssemblyVersion("1.1.1.0")]
+using System; using System.Collections.Generic; using System.Drawing; using System.Drawing.Drawing2D; using System.IO; using System.Reflection; using System.Runtime.InteropServices; using System.Security.Principal; using System.Threading; using System.Windows.Forms;
+[assembly: AssemblyTitle("A16 Control")] [assembly: AssemblyVersion("1.2.0.0")]
 
 namespace A16 {
 static class Look {
     public static readonly Color Back = Color.FromArgb(24, 25, 28), Card = Color.FromArgb(36, 38, 43), Line = Color.FromArgb(62, 65, 73), Text = Color.FromArgb(236, 237, 240), Dim = Color.FromArgb(158, 163, 174), Accent = Color.FromArgb(255, 138, 48), Blue = Color.FromArgb(92, 170, 255), Red = Color.FromArgb(255, 96, 88);
     public static float S = 1; public static int Px(double v) { return (int)Math.Round(v * S); }
+    // Orange where the app starts to lower the CPU limit in Full power, red where it gives control back to the laptop
+    public static Color Tone(double v, double warm, double stop, Color normal) { return v >= stop ? Red : v >= warm ? Accent : normal; }
     public static Font Font(float pt, bool bold) { return new Font(bold ? "Segoe UI Semibold" : "Segoe UI", pt); }
 }
 class Slider : Control {
@@ -59,9 +61,10 @@ class Settings {
     public bool Set(string k, object v) { d[k] = Convert.ToString(v); try { List<string> l = new List<string>(); foreach (KeyValuePair<string, string> p in d) l.Add(p.Key + "=" + p.Value); File.WriteAllLines(file, l.ToArray()); return true; } catch { return false; } }
 }
 class Main : Form {
-    const int CpuOff = 71, GpuOff = 81, GpuMaxPos = 82;
-    readonly Engine eng; readonly Settings set; readonly string dir; readonly Profile[] presets = Profile.Presets(); readonly List<Button> modes = new List<Button>(); string mode = "Normal"; bool exiting, told, batteryBusy; int ticks;
-    Tile tCpu, tGpu, tMem, tFan; Chart chart; Slider sCpu, sGpu, sChg; Label lCpu, lGpu, lChg, lState, lMsg, lBat, lTune; CheckBox cGuard, cUnlock, cChg, cAuto; Button bTune; readonly Button[] fanB = new Button[3]; int fan; NotifyIcon tray; System.Windows.Forms.Timer timer; ToolTip tips = new ToolTip();
+    const int GpuFull = 70; const string Full = "Full power";
+    readonly Engine eng; readonly Settings set; readonly string dir; readonly Profile[] presets = Profile.Presets(); readonly List<Button> modes = new List<Button>(); Profile mode = Profile.Idle(); bool exiting, told, batteryBusy, onAc = true, once, onceAc, slowed; int ticks, acRow;
+    Tile tCpu, tGpu, tMem, tFan; Chart chart; Slider sCpu, sGpu, sBoost, sChg; Label lCpu, lGpu, lBoost, lChg, lState, lHint, lMsg, lBat; CheckBox cChg, cAuto, cOver, c60; Button bOnce; NotifyIcon tray; System.Windows.Forms.Timer timer; ToolTip tips = new ToolTip(); Overlay over; Toast toast;
+    [DllImport("user32.dll")] static extern bool RegisterHotKey(IntPtr w, int id, uint mod, uint key);
     int P(double v) { return Look.Px(v); }
     T Put<T>(T c, double x, double y, double w, double h) where T : Control { c.SetBounds(P(x), P(y), P(w), P(h)); Controls.Add(c); return c; }
     Label Lab(string t, double x, double y, double w, float pt, Color c, ContentAlignment a) { Label l = new Label(); l.Text = t; l.Font = Look.Font(pt, false); l.ForeColor = c; l.TextAlign = a; l.AutoEllipsis = true; l.UseMnemonic = false; return Put(l, x, y, w, 22); }
@@ -70,81 +73,135 @@ class Main : Form {
 
     public Main(Engine e, string folder) {
         eng = e; dir = folder; set = new Settings(Path.Combine(dir, "settings.ini")); Text = "A16 Control"; BackColor = Look.Back; ForeColor = Look.Text; FormBorderStyle = FormBorderStyle.FixedSingle; MaximizeBox = false; StartPosition = FormStartPosition.CenterScreen; AutoScaleMode = AutoScaleMode.None; DoubleBuffered = true; Icon = MakeIcon();
-        double m = 16, w = 508; ClientSize = new Size(P(w + 2 * m), P(728));
+        double m = 16, w = 508, half = 250; ClientSize = new Size(P(w + 2 * m), P(690));
         tCpu = Put(new Tile(), m, 14, 121, 82); tGpu = Put(new Tile(), m + 129, 14, 121, 82); tMem = Put(new Tile(), m + 258, 14, 121, 82); tFan = Put(new Tile(), m + 387, 14, 121, 82); tCpu.Head = "CPU"; tGpu.Head = "GPU"; tMem.Head = "GPU memory"; tFan.Head = "Fans, rpm";
         chart = Put(new Chart(), m, 104, w, 128);
-        Lab("Mode", m, 242, 80, 10.5f, Look.Text, ContentAlignment.MiddleLeft); lState = Lab("", m + 90, 242, w - 90, 9f, Look.Dim, ContentAlignment.MiddleRight);
-        string[] help = { "Everything as the laptop came: no limits, automatic fans", "CPU 25 W, GPU 25 W, automatic fans", "CPU 40 W, GPU up to 40 W, full fans, safeguard on", "CPU 25 W, the GPU gets as much as temperature allows, full fans", "CPU 45 W and GPU 70 W together, full fans. Switches off the laptop's own rule that cuts the CPU to 25 W, and watches the temperatures instead" };
-        for (int i = 0; i < 6; i++) { string n = i < 5 ? presets[i].Name : "Custom"; Button b = But(n, m + (i % 3) * 172, 268 + (i / 3) * 42, 164, 36); int k = i; b.Click += delegate { if (k < 5) Choose(presets[k]); else Custom(); }; modes.Add(b); tips.SetToolTip(b, i < 5 ? help[i] : "Your own values from the sliders below"); }
-        sCpu = Row("CPU limit", 362, 20, CpuOff, out lCpu); sGpu = Row("GPU power", 392, 22, GpuMaxPos, out lGpu); Lab("Fans", m, 425, 90, 9.5f, Look.Text, ContentAlignment.MiddleLeft);
-        string[] fn = { "Automatic", "Full when hot", "Full" }, ft = { "The laptop's own fan control", "Full speed under load, automatic again after a cool minute", "Full speed all the time. This laptop has no speeds in between" };
-        for (int i = 0; i < 3; i++) { int k = i; fanB[i] = But(fn[i], m + 90 + i * 141, 422, 136, 28); fanB[i].Click += delegate { fan = k; if (k != 2) cUnlock.Checked = false; Custom(); }; tips.SetToolTip(fanB[i], ft[i]); }
-        foreach (Slider s in new Slider[] { sCpu, sGpu }) { s.Moved += delegate { Texts(); }; s.Committed += delegate { Custom(); }; }
-        cGuard = Chk("Safeguard: ease the GPU before the CPU gets cut to 25 W", m, 454, w); cGuard.Click += delegate { if (cGuard.Checked) cUnlock.Checked = false; Custom(); };
-        cUnlock = Chk("Switch off the laptop's 25 W rule (full fans, plugged in only)", m, 478, w); cUnlock.Click += delegate { if (cUnlock.Checked) { cGuard.Checked = false; fan = 2; } Custom(); };
-        tips.SetToolTip(cUnlock, "The laptop cuts the CPU to 25 W when the GPU reaches 76 to 78 °C. With this on, A16 Control lowers the CPU limit gradually from 86 °C instead,\nand gives control back to the laptop if anything gets too hot");
-        bTune = But("Auto-tune GPU", m, 510, 164, 36); bTune.Click += delegate { ToggleTune(); }; tips.SetToolTip(bTune, "Start this inside a game. It raises GPU power step by step at your CPU limit until the CPU gets cut, then settles just below"); lTune = Lab("Finds the best GPU power for your CPU limit while you play", m + 176, 517, w - 176, 9f, Look.Dim, ContentAlignment.MiddleLeft);
-        Lab("Battery", m, 564, 80, 10.5f, Look.Text, ContentAlignment.MiddleLeft); lBat = Lab("reading...", m + 80, 564, w - 80, 9f, Look.Dim, ContentAlignment.MiddleRight);
-        cChg = Chk("Stop charging at", m, 592, 140); sChg = Put(new Slider(60, 100, 80), m + 140, 592, 290, 24); lChg = Lab("", m + 438, 593, 70, 9.5f, Look.Text, ContentAlignment.MiddleRight); sChg.Moved += delegate { Texts(); }; sChg.Committed += delegate { if (cChg.Checked) Charge(); }; cChg.Click += delegate { Charge(); };
-        cAuto = Chk("Start with Windows, in the tray", m, 624, w); cAuto.Checked = Autostart.On; tips.SetToolTip(cAuto, "Keeps a copy in " + Autostart.Folder + " and turns your last mode on at sign-in");
+        Lab("Mode", m, 242, 80, 10.5f, Look.Text, ContentAlignment.MiddleLeft); lState = Lab("", m + 60, 242, w - 60, 9f, Look.Dim, ContentAlignment.MiddleRight);
+        for (int i = 0; i < 6; i++) { Profile q = presets[i]; Button b = But(q.Name, m + (i % 3) * 172, 268 + (i / 3) * 42, 164, 36); b.Click += delegate { Choose(q.Full ? Mine() : q); }; modes.Add(b); tips.SetToolTip(b, q.Help); }
+        // 25 to 55 W: more overheats the CPU within seconds while the GPU is loaded too, and then the laptop takes over again
+        sCpu = Row("CPU limit", 362, 25, 55, out lCpu); sGpu = Row("GPU power", 392, 30, GpuFull, out lGpu); sBoost = Row("GPU clock", 422, 0, 200, out lBoost);
+        tips.SetToolTip(sCpu, "The most the CPU may use, 25 to 55 W"); tips.SetToolTip(sGpu, "The most the GPU may use. All the way up is everything it can take, about 70 W"); tips.SetToolTip(sBoost, "Raises the GPU clock at the same power, for a few more frames. Go up in steps of 25 to 50;\nif a game crashes or shows flicker, go back down. Only in Full power, gone after a restart");
+        foreach (Slider s in new Slider[] { sCpu, sGpu, sBoost }) { s.Moved += delegate { Texts(); }; s.Committed += delegate { set.Set("fullCpu", sCpu.Value); set.Set("fullGpu", sGpu.Value); set.Set("fullClock", sBoost.Value); if (mode.Full) { mode = Mine(); eng.Adjust(mode); } }; }
+        lHint = Lab("", m, 448, w, 9f, Look.Dim, ContentAlignment.MiddleLeft);
+        Lab("Battery", m, 482, 80, 10.5f, Look.Text, ContentAlignment.MiddleLeft); lBat = Lab("reading...", m + 80, 482, w - 80, 9f, Look.Dim, ContentAlignment.MiddleRight);
+        cChg = Chk("Stop charging at", m, 510, 132); sChg = Put(new Slider(60, 100, 80), m + 134, 510, 196, 24); lChg = Lab("", m + 330, 511, 46, 9.5f, Look.Text, ContentAlignment.MiddleRight); bOnce = But("100 % once", m + 390, 507, 118, 30); sChg.Moved += delegate { Texts(); }; sChg.Committed += delegate { if (cChg.Checked) Charge(); }; cChg.Click += delegate { Charge(); };
+        bOnce.Click += delegate { Once(!once); }; tips.SetToolTip(bOnce, "Charges to 100 % this one time, for a trip. The limit comes back by itself when the battery is full or you unplug");
+        cOver = Chk("Overlay in full-screen games", m, 546, half); cOver.Checked = set.Get("overlay", "") == "True"; cOver.Click += delegate { ShowOverlay(cOver.Checked, false); }; tips.SetToolTip(cOver, "FPS, power and temperatures in the top left corner while a full-screen or borderless game is in front.\nThe game itself is not touched; Windows reports the frames");
+        c60 = Chk("Laptop screen at 60 Hz on battery", m + half, 546, w - half); c60.Checked = set.Get("hz60", "") == "True"; c60.Click += delegate { set.Set("hz60", c60.Checked); Refresh60(); }; tips.SetToolTip(c60, "Saves battery. Goes back to your normal refresh rate as soon as you plug in");
+        cAuto = Chk("Start with Windows, in the tray", m, 574, half); cAuto.Checked = Autostart.On; tips.SetToolTip(cAuto, "Keeps a copy in " + Autostart.Folder + " and turns your last mode on at sign-in");
         cAuto.Click += delegate { try { Autostart.Set(cAuto.Checked); lMsg.Text = cAuto.Checked ? "Starts with Windows" : "Does not start with Windows"; } catch (Exception x) { lMsg.Text = x.Message; } cAuto.Checked = Autostart.On; };
-        lMsg = Lab("", m, 654, w, 9f, Look.Dim, ContentAlignment.MiddleLeft);
-        Button bl = But("Logs", m, 682, 90, 32), bx = But("Exit", m + w - 90, 682, 90, 32); bl.Click += delegate { string l = Path.Combine(dir, "logs"); Directory.CreateDirectory(l); System.Diagnostics.Process.Start("explorer.exe", "\"" + l + "\""); }; bx.Click += delegate { Quit(); };
-        Lab("Closing hides this in the tray. Exit restores everything.", m + 98, 687, w - 196, 8.5f, Look.Dim, ContentAlignment.MiddleCenter);
-        ClientSize = new Size(P(w + 2 * m), P(728));
-        LoadCustom(); Show(presets[0]); sChg.Value = set.Int("charge", 80, 60, 100); cChg.Checked = set.Get("chargeOn", "") == "True"; Texts();
+        Lab("Ctrl+Shift+Alt and F5: next mode, O: overlay, F12: this window", m, 600, w, 8.5f, Look.Dim, ContentAlignment.MiddleLeft);
+        lMsg = Lab("", m, 620, w, 9f, Look.Dim, ContentAlignment.MiddleLeft);
+        Button bl = But("Logs", m, 646, 90, 32), bx = But("Exit", m + w - 90, 646, 90, 32); bl.Click += delegate { string l = Path.Combine(dir, "logs"); Directory.CreateDirectory(l); System.Diagnostics.Process.Start("explorer.exe", "\"" + l + "\""); }; bx.Click += delegate { Quit(); };
+        Lab("Closing hides this in the tray. Exit restores everything.", m + 98, 651, w - 196, 8.5f, Look.Dim, ContentAlignment.MiddleCenter);
+        sChg.Value = set.Int("charge", 80, 60, 100); cChg.Checked = set.Get("chargeOn", "") == "True"; Mark(mode);
         tray = new NotifyIcon(); tray.Icon = Icon; tray.Text = "A16 Control"; ContextMenuStrip menu = new ContextMenuStrip(); menu.Items.Add("Open", null, delegate { Reveal(); }); menu.Items.Add(new ToolStripSeparator());
-        foreach (Profile p in presets) { Profile q = p; menu.Items.Add(p.Name, null, delegate { Choose(q); }); } menu.Items.Add("Custom", null, delegate { LoadCustom(); Custom(); }); menu.Items.Add(new ToolStripSeparator()); menu.Items.Add("Exit", null, delegate { Quit(); }); tray.ContextMenuStrip = menu; tray.MouseClick += delegate(object o, MouseEventArgs a) { if (a.Button == MouseButtons.Left) { if (Visible) Hide(); else Reveal(); } };
+        foreach (Profile p in presets) { Profile q = p; menu.Items.Add(p.Name, null, delegate { Choose(q.Full ? Mine() : q); }); } menu.Items.Add(new ToolStripSeparator()); menu.Items.Add("Exit", null, delegate { Quit(); });
+        menu.Opening += delegate { foreach (ToolStripItem i in menu.Items) { ToolStripMenuItem x = i as ToolStripMenuItem; if (x != null) x.Checked = x.Text == mode.Name; } }; tray.ContextMenuStrip = menu; tray.MouseClick += delegate(object o, MouseEventArgs a) { if (a.Button == MouseButtons.Left) { if (Visible) Hide(); else Reveal(); } };
         eng.Message += delegate(string s) { Ui(delegate { lMsg.Text = DateTime.Now.ToString("HH:mm") + "  " + s; }); };
-        eng.Tuned += delegate(int cpu, int gpu) { Ui(delegate { set.Set("tuned" + cpu, gpu); sCpu.Value = cpu; sGpu.Value = gpu; fan = 2; cGuard.Checked = true; cUnlock.Checked = false; Custom(); lMsg.Text = "Tuned: CPU " + cpu + " W + GPU " + gpu + " W, saved as Custom"; }); };
         timer = new System.Windows.Forms.Timer(); timer.Interval = 1000; timer.Tick += delegate { Tick(); }; timer.Start();
     }
-    Slider Row(string t, double y, int min, int max, out Label v) { Lab(t, 16, y, 90, 9.5f, Look.Text, ContentAlignment.MiddleLeft); Slider s = Put(new Slider(min, max, max), 106, y, 320, 24); s.AccessibleName = t; v = Lab("", 430, y, 94, 9.5f, Look.Text, ContentAlignment.MiddleRight); return s; }
+    Slider Row(string t, double y, int min, int max, out Label v) { Lab(t, 16, y, 90, 9.5f, Look.Text, ContentAlignment.MiddleLeft); Slider s = Put(new Slider(min, max, min), 106, y, 310, 24); s.AccessibleName = t; v = Lab("", 420, y, 104, 9.5f, Look.Text, ContentAlignment.MiddleRight); return s; }
     void Ui(MethodInvoker a) { try { if (IsHandleCreated && !IsDisposed) BeginInvoke(a); } catch (InvalidOperationException) { } }
+    // Full power with the values the sliders had last time
+    Profile Mine() { int g = set.Int("fullGpu", GpuFull, 30, GpuFull); return Profile.FullPower(set.Int("fullCpu", 45, 25, 55), g >= GpuFull ? 0 : g, set.Int("fullClock", 0, 0, 200)); }
+    Profile Named(string n) { foreach (Profile p in presets) if (p.Name == n) return p.Full ? Mine() : p; return null; }
+    // The mode for this power source: the last one chosen on it. Versions before 1.2 had one "mode" with other names
+    Profile Remembered(bool ac) {
+        Profile p = Named(set.Get(ac ? "modeAc" : "modeDc", "")); if (p != null && (ac || !p.Full)) return p;
+        if (!ac) { p = Remembered(true); return p.Full ? Named("Balanced") : p; }
+        string old = set.Get("mode", ""); bool open = old == Full || old == "Custom" && set.Get("unlock", "") == "True"; return Named(open ? Full : old == "Quiet" ? "Power Saving" : old == "Balanced" ? "Balanced" : "Game");
+    }
     public void Begin() {
-        tray.Visible = true; bool c = eng.CanControl; foreach (Control k in new Control[] { sCpu, sGpu, fanB[0], fanB[1], fanB[2], cGuard, cUnlock, bTune, cChg, sChg, cAuto }) k.Enabled = c; foreach (Button b in modes) b.Enabled = c;
-        if (!c) { lMsg.Text = "Sensors only: " + eng.Why; return; } if (!eng.CpuLimitReady) { sCpu.Enabled = false; }
+        tray.Visible = true; bool c = eng.CanControl; onAc = Firmware.OnMains(); foreach (Control k in new Control[] { cChg, sChg, bOnce, cAuto, cOver, c60 }) k.Enabled = c; foreach (Button b in modes) b.Enabled = c;
+        if (!c) { lMsg.Text = "Sensors only: " + eng.Why; return; }
         // Charging: keep what the laptop already uses unless a limit was set here
         if (set.Get("chargeOn", "") == "") { bool on = Firmware.ChargePolicy() == 4; long l = Firmware.ChargeLimit(); cChg.Checked = on; if (l >= 60 && l <= 100) sChg.Value = (int)l; } else if (cChg.Checked) eng.SetCharge(true, sChg.Value);
-        Texts(); string last = set.Get("mode", "Normal"); if (last == "Custom") { LoadCustom(); Custom(); } else foreach (Profile p in presets) if (p.Name == last && last != "Normal") Choose(p);
+        toast = new Toast(); int keys = 0; if (RegisterHotKey(Handle, 1, 0x4007, 0x74)) keys++; if (RegisterHotKey(Handle, 2, 0x4007, 0x4F)) keys++; if (RegisterHotKey(Handle, 3, 0x4007, 0x7B)) keys++; if (keys < 3) lMsg.Text = "Another program already uses one of the keyboard shortcuts";
+        Choose(Remembered(onAc)); Refresh60(); if (cOver.Checked) ShowOverlay(true, false);
     }
-    void LoadCustom() { sCpu.Value = set.Int("cpu", 40, 20, CpuOff); sGpu.Value = set.Int("gpu", 36, 22, GpuMaxPos); fan = set.Int("fans", 2, 0, 2); cGuard.Checked = set.Get("guard", "True") == "True"; cUnlock.Checked = set.Get("unlock", "") == "True"; if (cUnlock.Checked) { cGuard.Checked = false; fan = 2; } }
-    void Show(Profile p) { sCpu.Value = p.Cpu > 0 ? p.Cpu : CpuOff; sGpu.Value = p.Gpu > 0 ? p.Gpu : p.Gpu < 0 ? GpuMaxPos : GpuOff; fan = p.Fan; cGuard.Checked = p.Guard; cUnlock.Checked = p.Unlock; Mark(p.Name); Texts(); }
-    void Mark(string n) { mode = n; foreach (Button b in modes) { bool on = b.Text == n; b.BackColor = on ? Look.Accent : Look.Card; b.ForeColor = on ? Color.Black : Look.Text; b.FlatAppearance.MouseOverBackColor = on ? Look.Accent : Color.FromArgb(50, 53, 60); } }
-    void Choose(Profile p) { if (!eng.CanControl) return; Show(p); eng.Apply(p); set.Set("mode", p.Name); }
-    void Custom() {
-        if (!eng.CanControl) return; int g = sGpu.Value; Mark("Custom"); Texts();
-        set.Set("cpu", sCpu.Value); set.Set("gpu", g); set.Set("fans", fan); set.Set("guard", cGuard.Checked); set.Set("unlock", cUnlock.Checked); set.Set("mode", "Custom");
-        Profile p = new Profile("Custom", sCpu.Value >= CpuOff ? 0 : sCpu.Value, g == GpuMaxPos ? -1 : g == GpuOff ? 0 : g, fan, cGuard.Checked, true); eng.Apply(cUnlock.Checked ? p.Unlocked() : p);
+    protected override void WndProc(ref Message m) {
+        if (m.Msg == 0x312) switch (m.WParam.ToInt32()) {
+            case 1: int i = Array.FindIndex(presets, delegate(Profile p) { return p.Name == mode.Name; }); Profile n = presets[(i + 1) % presets.Length]; if (n.Full && !onAc) n = presets[0]; Choose(n.Full ? Mine() : n); toast.Say(mode.Name, Short(mode)); break;
+            case 2: cOver.Checked = !cOver.Checked; ShowOverlay(cOver.Checked, true); break;
+            case 3: if (Visible && WindowState != FormWindowState.Minimized) Hide(); else Reveal(); break;
+        }
+        base.WndProc(ref m);
     }
-    void ToggleTune() {
-        if (eng.Last.Tuning) { Custom(); return; }
-        int cpu = sCpu.Value >= CpuOff ? 40 : sCpu.Value; if (cpu < 30) { lMsg.Text = "Auto-tune needs a CPU limit of 30 W or more. Below that a CPU cut cannot be seen"; return; }
-        sCpu.Value = cpu; fan = 2; cUnlock.Checked = false; Mark("Custom"); Texts(); eng.Tune(cpu, 32, 60);
+    string Short(Profile p) { return p.Full ? "25 W rule off, full fans" : Profile.Levels[p.Level(onAc)] + " level, " + (onAc ? "plugged in" : "on battery"); }
+    void Mark(Profile p) {
+        mode = p; foreach (Button b in modes) { bool on = b.Text == p.Name; b.BackColor = on ? Look.Accent : Look.Card; b.ForeColor = on ? Color.Black : Look.Text; b.FlatAppearance.MouseOverBackColor = on ? Look.Accent : Color.FromArgb(50, 53, 60); }
+        foreach (Slider s in new Slider[] { sCpu, sGpu, sBoost }) { s.Enabled = p.Full; s.Cursor = p.Full ? Cursors.Hand : Cursors.Default; }
+        if (p.Full) { sCpu.Value = p.Cpu; sGpu.Value = p.Gpu > 0 ? p.Gpu : GpuFull; sBoost.Value = p.Boost; } else sBoost.Value = 0;
+        lHint.Text = p.Full ? "Yours to set. The 25 W rule is off and the fans run at full speed" : "Locked: this mode sets them. Choose Full power to move them"; Texts();
     }
-    void Charge() { if (!eng.CanControl) return; bool ok = eng.SetCharge(cChg.Checked, sChg.Value); lMsg.Text = ok ? (cChg.Checked ? "Charging stops at " + sChg.Value + "%" : "Charging to 100%") : "The laptop did not accept the charge limit"; if (ok) { set.Set("chargeOn", cChg.Checked); set.Set("charge", sChg.Value); } }
-    void Texts() { lCpu.Text = sCpu.Value >= CpuOff ? "No limit" : sCpu.Value + " W"; lGpu.Text = sGpu.Value == GpuOff ? "No limit" : sGpu.Value == GpuMaxPos ? "Max to 76 °C" : sGpu.Value + " W"; for (int i = 0; i < 3; i++) { fanB[i].BackColor = i == fan ? Color.FromArgb(72, 76, 86) : Look.Card; fanB[i].FlatAppearance.BorderColor = i == fan ? Look.Accent : Look.Line; } lChg.Text = sChg.Value + "%"; }
+    void Choose(Profile p) {
+        if (!eng.CanControl) return;
+        if (p.Full && !onAc) { set.Set("modeAc", p.Name); lMsg.Text = "Full power needs the charger. It turns on when you plug in"; return; }
+        set.Set(onAc ? "modeAc" : "modeDc", p.Name); Mark(p); eng.Apply(p);
+    }
+    // Plugged in or unplugged for two seconds: go to the mode last used there
+    void Source() {
+        bool ac = Firmware.OnMains(); if (ac == onAc) { acRow = 0; return; } if (++acRow < 2) return; acRow = 0; onAc = ac;
+        Choose(Remembered(ac)); toast.Say(mode.Name, Short(mode)); Refresh60(); ticks = 0;
+    }
+    void Refresh60() {
+        bool low = c60.Checked && !onAc; if (low == slowed) return; slowed = low;
+        ThreadPool.QueueUserWorkItem(delegate { bool ok; try { ok = low ? Panel.To60() : Panel.Back(); } catch { ok = false; } if (!ok) Ui(delegate { lMsg.Text = low ? "The laptop screen stays at its refresh rate (off, or no 60 Hz)" : "The refresh rate was not put back. Change it in Windows display settings"; }); });
+    }
+    void ShowOverlay(bool on, bool key) {
+        set.Set("overlay", on); if (on) { bool fps = Fps.Start(); if (over == null) over = new Overlay(); if (!fps) lMsg.Text = "The FPS counter did not start; the overlay shows power and temperatures"; } else { Fps.Stop(); if (over != null) over.Hide(); }
+        if (key) toast.Say(on ? "Overlay on" : "Overlay off", on ? "Shows in full-screen games" : "");
+    }
+    void Once(bool on) {
+        if (!eng.CanControl) return; if (on && !cChg.Checked) { lMsg.Text = "No charge limit is set, so it charges to 100 % anyway"; return; }
+        once = on; onceAc = false; bool ok = eng.SetCharge(!on, sChg.Value); if (!ok) once = false; lMsg.Text = !ok ? "The laptop did not accept the charge limit" : on ? "Charging to 100 % this one time" : "Charging stops at " + sChg.Value + "% again"; ticks = 0; Texts();
+    }
+    void Charge() { if (!eng.CanControl) return; once = false; bool ok = eng.SetCharge(cChg.Checked, sChg.Value); lMsg.Text = ok ? (cChg.Checked ? "Charging stops at " + sChg.Value + "%" : "Charging to 100%") : "The laptop did not accept the charge limit"; if (ok) { set.Set("chargeOn", cChg.Checked); set.Set("charge", sChg.Value); } Texts(); }
+    void Texts() {
+        if (mode.Full) { lCpu.Text = sCpu.Value + " W"; lGpu.Text = sGpu.Value >= GpuFull ? "Full, 70 W" : sGpu.Value + " W"; lBoost.Text = "+" + sBoost.Value + " MHz"; }
+        lCpu.ForeColor = lGpu.ForeColor = lBoost.ForeColor = mode.Full ? Look.Text : Look.Dim; lChg.Text = sChg.Value + "%"; bOnce.Text = once ? "Stop at " + sChg.Value + " %" : "100 % once";
+    }
+    // Locked sliders show what the laptop really allows: the CPU limit of the level, and the GPU limit the driver reports right now
+    void Locked(Snapshot s) {
+        if (mode.Full) return; lBoost.Text = "+0 MHz"; if (s.Level < 0) { lCpu.Text = lGpu.Text = "--"; return; }
+        if (s.Mains) { sCpu.Value = Profile.CpuW[s.Level]; lCpu.Text = "up to " + Profile.CpuW[s.Level] + " W"; } else { sCpu.Value = sCpu.Min; lCpu.Text = "by laptop"; }
+        sGpu.Value = (int)Math.Round(s.GpuLimit); lGpu.Text = s.GpuLimit > 0 ? "up to " + s.GpuLimit.ToString("0") + " W" : "by laptop";
+    }
     static string N(double v, string f) { return v < 0 ? "--" : v.ToString(f); }
     void Tick() {
-        Snapshot s = eng.Last; chart.Add(s.CpuW, s.GpuW, s.Mem);
-        tCpu.Big = N(s.CpuT, "0") + " °C"; tCpu.Small = N(s.CpuW, "0") + " W · " + N(s.CpuGhz, "0.0") + " GHz"; tCpu.Tone = s.Cut ? Look.Red : Look.Text; tGpu.Big = s.GpuT + " °C"; tGpu.Small = s.GpuW.ToString("0") + " W · " + s.GpuMhz + " MHz";
-        tMem.Big = N(s.Mem, "0") + " °C"; tMem.Tone = s.Mem >= 72 ? Look.Accent : Look.Text; tMem.Small = s.Board > 0 ? "board " + s.Board + " °C" : s.Mem < 0 ? "not available" : s.Mem >= 72 ? "CPU cut may come" : "eases from 72 °C"; tFan.Big = N(Math.Max(s.Fan1, s.Fan2), "0"); tFan.Small = s.FansFull ? "full speed" : "automatic";
-        foreach (Tile t in new Tile[] { tCpu, tGpu, tMem, tFan }) t.Invalidate();
-        lState.ForeColor = s.Cut ? Look.Red : Look.Dim; lState.Text = s.Cut ? "CPU is cut to 25 W" : s.Unlock == "open" ? "25 W rule off, CPU limit " + s.CpuGoal + " W" : s.Unlock == "arming" ? "switching the 25 W rule off..." : s.Unlock != "" ? "laptop's own protection is on (" + s.Unlock + ")" : s.Tuning ? "Auto-tune: GPU target " + s.Target + " W" : s.Guard != "" ? "GPU target " + s.Target + " W, eased " + s.Eases + "x, CPU cut " + s.Caps + "x" : s.Target > 0 ? "GPU target " + s.Target + " W" : mode;
-        bTune.Text = s.Tuning ? "Stop auto-tune" : "Auto-tune GPU"; if (s.Tuning) lTune.Text = "Keep playing: " + s.Tune; else lTune.Text = "Finds the best GPU power for your CPU limit while you play";
-        tray.Text = "A16 Control: " + mode + "\nCPU " + N(s.CpuW, "0") + " W, GPU " + s.GpuW.ToString("0") + " W, " + s.GpuT + " °C";
+        Snapshot s = eng.Last; if (eng.CanControl) Source(); if (eng.GaveUp && mode.Ac >= 0) Mark(Profile.Idle()); Draw(s);
+        if (over != null && cOver.Checked) { if (Fps.FullScreen()) { over.Update(s, mode.Name, Fps.Now()); if (!over.Visible) over.Show(); } else if (over.Visible) over.Hide(); }
         if (ticks++ % 15 == 0 && !batteryBusy) { batteryBusy = true; ThreadPool.QueueUserWorkItem(delegate { BatteryInfo b = Wmi.Battery(); Ui(delegate { batteryBusy = false; ShowBattery(b); }); }); }
     }
-    void ShowBattery(BatteryInfo b) { lBat.Text = b.Percent < 0 ? "not available" : b.Percent + "%, " + (b.Charging ? "charging" : b.Ac ? "plugged in" : "on battery") + (Math.Abs(b.RateW) > 0.5 ? " " + Math.Abs(b.RateW).ToString("0") + " W" : "") + "   ·   Health " + N(b.Health, "0") + "% (" + b.FullWh.ToString("0") + " of " + b.DesignWh.ToString("0") + " Wh)   ·   " + b.Cycles + " cycles"; }
+    void Draw(Snapshot s) {
+        chart.Add(s.CpuW, s.GpuW, s.Mem); Locked(s);
+        tCpu.Big = N(s.CpuT, "0") + " °C"; tCpu.Small = N(s.CpuW, "0") + " W · " + N(s.CpuGhz, "0.0") + " GHz"; tCpu.Tone = s.Cut ? Look.Red : Look.Tone(s.CpuT, Unlocker.CpuWarm, Unlocker.CpuStop, Look.Text); tGpu.Big = s.GpuT + " °C"; tGpu.Small = s.GpuW.ToString("0") + " W · " + s.GpuMhz + " MHz"; tGpu.Tone = Look.Tone(s.GpuT, Unlocker.GpuWarm, Unlocker.GpuStop, Look.Text);
+        tMem.Big = N(s.Mem, "0") + " °C"; tMem.Tone = Look.Tone(s.Mem, Unlocker.MemWarm, Unlocker.MemStop, Look.Text); tMem.Small = s.Mem < 0 ? "not available" : s.Mem >= Unlocker.MemWarm ? "too warm" : s.Board > 0 ? "board " + s.Board + " °C" : "fine below " + Unlocker.MemWarm + " °C"; tFan.Big = N(Math.Max(s.Fan1, s.Fan2), "0"); tFan.Small = s.FansFull ? "full speed" : "automatic";
+        foreach (Tile t in new Tile[] { tCpu, tGpu, tMem, tFan }) t.Invalidate();
+        lState.ForeColor = s.Cut ? Look.Red : Look.Dim; lState.Text = s.Cut ? "CPU is cut to " + s.CpuW.ToString("0") + " W by the laptop" : s.Level < 0 ? "" : !mode.Full ? Short(mode) : s.Unlock == "open" ? "25 W rule off" + (s.CpuGoal < s.CpuWant ? ", CPU held at " + s.CpuGoal + " W for the heat" : "") : s.Unlock == "arming" ? "switching the 25 W rule off..." : s.Unlock == "" ? "the 25 W rule is still on" : "laptop's own protection is on (" + s.Unlock + ")";
+        tray.Text = "A16 Control: " + mode.Name + "\nCPU " + N(s.CpuW, "0") + " W, GPU " + s.GpuW.ToString("0") + " W, " + s.GpuT + " °C";
+    }
+    void ShowBattery(BatteryInfo b) {
+        lBat.Text = b.Percent < 0 ? "not available" : b.Percent + "%, " + (b.Charging ? "charging" : b.Ac ? "plugged in" : "on battery") + (Math.Abs(b.RateW) > 0.5 ? " " + Math.Abs(b.RateW).ToString("0") + " W" : "") + "   ·   Health " + N(b.Health, "0") + "% (" + b.FullWh.ToString("0") + " of " + b.DesignWh.ToString("0") + " Wh)   ·   " + b.Cycles + " cycles";
+        if (once && b.Percent >= 0) { if (b.Percent >= 99 || onceAc && !b.Ac) Once(false); onceAc |= b.Ac; }
+    }
     public void Reveal() { Show(); WindowState = FormWindowState.Normal; Activate(); }
-    void Quit() { exiting = true; Close(); }
+    public void Quit() { exiting = true; Close(); }
     protected override void OnFormClosing(FormClosingEventArgs e) {
         if (!exiting && e.CloseReason == CloseReason.UserClosing) { e.Cancel = true; Hide(); if (!told) { told = true; tray.ShowBalloonTip(4000, "Still running", "A16 Control keeps your mode on. Use Exit to put everything back.", ToolTipIcon.Info); } return; }
-        timer.Stop(); bool ok = eng.Close(); tray.Visible = false; if (!ok && e.CloseReason == CloseReason.UserClosing) MessageBox.Show("Some limits could not be removed. A restart clears them.", "A16 Control"); base.OnFormClosing(e);
+        timer.Stop(); if (once) eng.SetCharge(true, sChg.Value); if (slowed) try { Panel.Back(); } catch { } Fps.Stop(); if (over != null) over.Hide();
+        bool ok = eng.Close(); tray.Visible = false; if (!ok && e.CloseReason == CloseReason.UserClosing) MessageBox.Show("Some limits could not be removed. A restart clears them.", "A16 Control"); base.OnFormClosing(e);
     }
     static Icon MakeIcon() { using (Bitmap b = new Bitmap(32, 32)) { using (Graphics g = Graphics.FromImage(b)) { g.SmoothingMode = SmoothingMode.AntiAlias; using (Pen p = new Pen(Look.Accent, 5)) g.DrawArc(p, 4, 5, 24, 24, 150, 240); using (Pen p = new Pen(Color.White, 4)) { p.StartCap = p.EndCap = LineCap.Round; g.DrawLine(p, 16, 18, 22, 10); } } return Icon.FromHandle(b.GetHicon()); } }
-    public void Shot(string file) { using (Bitmap b = new Bitmap(ClientSize.Width, ClientSize.Height)) { Bitmap full = new Bitmap(Width, Height); DrawToBitmap(full, new Rectangle(0, 0, Width, Height)); full.Save(file); full.Dispose(); } }
-    public void Demo() { Random r = new Random(4); for (int i = 0; i < 280; i++) chart.Add(39 + r.NextDouble() * 2, (i / 60 % 2 == 0 ? 38 : 31) + r.NextDouble() * 3, i < 80 ? 60 + i / 8 * 2 / 2 : 70 + (i / 50 % 2) * 2); Show(presets[2]); }
+    // Pictures of the window with made-up numbers, for checking the layout: --shot file, --shot file full
+    static void Picture(Control c, string file) { using (Bitmap b = new Bitmap(c.Width, c.Height)) { c.DrawToBitmap(b, new Rectangle(0, 0, c.Width, c.Height)); b.Save(file); } }
+    public void Shot(string file, bool full) {
+        timer.Stop(); Random r = new Random(4); for (int i = 0; i < 280; i++) chart.Add((full ? 45 : i < 160 ? 52 : 25) + r.NextDouble() * 2, (full ? 68 : 62) + r.NextDouble() * 3, 62 + Math.Min(16, i / 9));
+        Snapshot s = new Snapshot(); s.CpuW = full ? 45 : 25; s.CpuGhz = 3.4; s.CpuT = 80; s.GpuT = 81; s.GpuW = 69; s.GpuMhz = 2410; s.GpuLimit = 66; s.Mem = full ? 79 : 93; s.Board = 62; s.Fan1 = 6500; s.FansFull = full; s.Level = 2; s.Unlock = full ? "open" : ""; s.CpuWant = 45; s.CpuGoal = 45; s.Cut = !full;
+        Mark(full ? Profile.FullPower(45, 0, 50) : presets[4]); Draw(s); lMsg.Text = DateTime.Now.ToString("HH:mm") + "  " + mode.Name + " mode on"; Application.DoEvents(); Picture(this, file);
+        Overlay o = new Overlay(); o.Update(s, mode.Name, 87); Picture(o, file + ".overlay.png"); o.Dispose();
+    }
 }
 static class Program {
     [STAThread] static int Main(string[] a) {
@@ -166,9 +223,11 @@ static class Program {
             for (int i = 0; ; i++) try { eng.Start(admin && model && !shot); break; } catch { if (!quiet || i >= 12) throw; Thread.Sleep(5000); }
         } catch (Exception e) { eng.Close(); MessageBox.Show(e.Message, "A16 Control"); return 1; }
         IntPtr made = f.Handle;
-        if (shot) { f.Demo(); f.Show(); DateTime end = DateTime.Now.AddSeconds(6); while (DateTime.Now < end) { Application.DoEvents(); Thread.Sleep(30); } f.Shot(a[1]); eng.Close(); return 0; }
+        if (shot) { f.Show(); DateTime end = DateTime.Now.AddSeconds(4); while (DateTime.Now < end) { Application.DoEvents(); Thread.Sleep(30); } f.Shot(a[1], a.Length > 2); eng.Close(); return 0; }
         f.Begin(); Microsoft.Win32.SystemEvents.PowerModeChanged += delegate(object o, Microsoft.Win32.PowerModeChangedEventArgs e) { if (e.Mode == Microsoft.Win32.PowerModes.Resume) eng.Reapply(); };
         Thread w = new Thread(delegate() { while (true) { show.WaitOne(); try { f.BeginInvoke((MethodInvoker)delegate { f.Reveal(); }); } catch { return; } } }); w.IsBackground = true; w.Start();
+        // Lets the installer (admin rights) close the app the same way as Exit
+        EventWaitHandle leave = new EventWaitHandle(false, EventResetMode.AutoReset, @"Global\A16ControlExit"); Thread x = new Thread(delegate() { leave.WaitOne(); try { f.BeginInvoke((MethodInvoker)delegate { f.Quit(); }); } catch { } }); x.IsBackground = true; x.Start();
         if (quiet) { ApplicationContext c = new ApplicationContext(); f.FormClosed += delegate { c.ExitThread(); }; Application.Run(c); } else Application.Run(f); eng.Close(); GC.KeepAlive(one); GC.KeepAlive(old); return 0;
     }
 }

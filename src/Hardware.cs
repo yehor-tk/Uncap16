@@ -24,7 +24,14 @@ public static class Firmware {
     public static long CpuTemp() { return Get(225); }
     public static long Fan1() { return Get(228); }
     public static long Fan2() { return Get(229); }
-    public static void GamingMode() { Must(237, 2); }
+
+    // GIGABYTE's own performance levels, with the same commands GiMATE sends: 0 = Silent, 1 = Balance, 2 = Turbo. Fans are automatic in all three.
+    // 237 tells the firmware (GPU power, Dynamic Boost), 113 and 87 pick the controller's gaming or quiet table (CPU power, fans).
+    public static bool Level(int n) {
+        if (n < 0 || n > 2) return false;
+        bool ok = Set(237, (byte)n) & Set(103, 0) & Set(106, 0) & Set(113, (byte)(n == 2 ? 1 : 0)) & Set(87, (byte)(n == 0 ? 1 : 0)); if (ok) manual = false;
+        return ok && Get(113) == (n == 2 ? 1 : 0) && Get(87) == (n == 0 ? 1 : 0);
+    }
 
     // Fans. Manual mode on this laptop only gives full speed: 40 to 100 was measured to spin exactly the same.
     // Speeds are sent before manual mode is switched on, so the fans never stop.
@@ -151,6 +158,8 @@ public static class Board {
         }
         return false;
     }
+    // What the controller itself runs: 1 = Silent, 0 = Balance, 2 = Turbo, 12 = full fans
+    public static int FanMode() { return loaded ? Bytes(0x2C)[0] : -1; }
     static int Sane(int v) { return v >= 10 && v <= 120 ? v : -1; }
     // EST1, EST2, SKTB in degrees C, -1 where a reading failed
     public static int[] Temps() {
@@ -171,9 +180,8 @@ public static class Gpu {
     [DllImport(N)] static extern int nvmlDeviceGetMaxClockInfo(IntPtr d, int type, out uint mhz);
     [DllImport(N)] static extern int nvmlDeviceSetGpuLockedClocks(IntPtr d, uint min, uint max);
     [DllImport(N)] static extern int nvmlDeviceResetGpuLockedClocks(IntPtr d);
-    [DllImport(N)] static extern int nvmlDeviceSetMemoryLockedClocks(IntPtr d, uint min, uint max);
     [DllImport(N)] static extern int nvmlDeviceResetMemoryLockedClocks(IntPtr d);
-    static IntPtr dev; static bool memSet, clockSet;
+    static IntPtr dev; static bool clockSet;
     static uint U(int r, uint v) { return r == 0 ? v : 0; }
     public static void Open() {
         int r = nvmlInit_v2(); if (r == 0) r = nvmlDeviceGetHandleByIndex_v2(0, out dev);
@@ -187,10 +195,21 @@ public static class Gpu {
     public static int MemClock() { uint v; return (int)U(nvmlDeviceGetClockInfo(dev, 2, out v), v); }
     public static int MaxClock() { uint v; return (int)U(nvmlDeviceGetMaxClockInfo(dev, 0, out v), v); }
     public static void LimitClock(int mhz) { int r = nvmlDeviceSetGpuLockedClocks(dev, 210, (uint)mhz); if (r != 0) throw new Exception("GPU clock limit failed (code " + r + ")"); clockSet = true; }
-    public static bool LimitMem(int mhz) { bool ok = nvmlDeviceSetMemoryLockedClocks(dev, 405, (uint)mhz) == 0; if (ok) memSet = true; return ok; }
     public static bool FreeClock() { bool ok = nvmlDeviceResetGpuLockedClocks(dev) == 0; if (ok) clockSet = false; return ok; }
-    public static bool FreeMem() { if (!memSet) return true; bool ok = nvmlDeviceResetMemoryLockedClocks(dev) == 0; if (ok) memSet = false; return ok; }
-    public static bool Limited { get { return clockSet || memSet; } }
+    // Older versions of this app also limited the memory clock
+    public static bool FreeMem() { return nvmlDeviceResetMemoryLockedClocks(dev) == 0; }
+    public static bool Limited { get { return clockSet; } }
+
+    // Clock boost: more MHz at the same power. The driver forgets it at a restart
+    [StructLayout(LayoutKind.Sequential)] struct Shift { public uint Version, Type, State; public int MHz, Min, Max; }
+    [DllImport(N)] static extern int nvmlDeviceGetClockOffsets(IntPtr d, ref Shift s);
+    [DllImport(N)] static extern int nvmlDeviceSetClockOffsets(IntPtr d, ref Shift s);
+    static Shift Core(int mhz) { Shift s = new Shift(); s.Version = (uint)(Marshal.SizeOf(typeof(Shift)) | (1 << 24)); s.MHz = mhz; return s; }
+    public static int Boost() { try { Shift s = Core(0); return nvmlDeviceGetClockOffsets(dev, ref s) == 0 ? s.MHz : 0; } catch (EntryPointNotFoundException) { return 0; } }
+    public static bool SetBoost(int mhz) {
+        if (mhz < 0 || mhz > 200) return false; if (Boost() == mhz) return true;
+        try { Shift s = Core(mhz); return nvmlDeviceSetClockOffsets(dev, ref s) == 0 && Math.Abs(Boost() - mhz) <= 15; } catch (EntryPointNotFoundException) { return false; }
+    }
 }
 
 // GPU memory temperature straight from the NVIDIA driver, so HWiNFO is not needed. No admin rights needed either.
