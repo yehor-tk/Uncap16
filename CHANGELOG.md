@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.6.1 (2026-12-26)
+- The app asks once to accept the risk before it changes anything. Without a yes it only shows sensors.
+- README: what to check before using the app.
+
 ## 1.6.0 (2026-12-26)
 - New name: Uncap16, before A16 Control. Settings, logs and Start with Windows move over, and the two versions refuse to run together.
 - Compatibility report in Settings, for owners of other A16 models. It only reads, contains no serial numbers and is not sent anywhere. Other models are still not controlled.

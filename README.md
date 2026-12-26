@@ -3,9 +3,22 @@
 A small tray app for the **GIGABYTE GAMING A16 CVH** (i7-13620H, RTX 5060 Laptop) that stops the CPU from being cut to 25 W under load. It also replaces GiMATE: three modes, sensors, an in-game overlay, a charge limit and GPU switching.
 
 > [!WARNING]
-> **Use this app at your own risk.** It changes power limits, fan control and GPU settings, and it switches off part of the laptop's own temperature protection while it is needed. This can cause crashes, lost data, overheating or damaged hardware, and it may affect your warranty. The app comes without any warranty, and the author is not responsible for any damage.
+> **Use this app at your own risk.** It changes power limits, fan control and GPU settings, and it switches off part of the laptop's own temperature protection while it is needed. This can cause crashes, lost data, overheating or damaged hardware, and it may affect your warranty. You decide whether to use it, and you alone are responsible for your laptop and your data. The app comes without any warranty, and as far as the law allows, the author is not liable for any damage.
+>
+> The limits were tested on one laptop. Yours may run hotter, even if it is the same model.
 >
 > This is an unofficial project, not connected to GIGABYTE, Intel or NVIDIA.
+
+## Before you use it
+
+The app lets the laptop work harder for longer, so its cooling has to be in good condition:
+
+- Clean the fans and vents, and do not block the vents.
+- Back up your data.
+- Start with Balanced and watch the temperatures. If they get high quickly, or the laptop crashes, stop using the app.
+- Recommended, above all for an older or hot laptop: have the thermal paste, pads and putty checked and renewed by a repair shop. Opening the laptop can damage it and may affect the warranty, and pads of the wrong thickness make cooling worse. Fresh paste does not make the app risk-free.
+
+At the first start the app asks you to accept the risk. Until you do, it only shows sensors.
 
 ## The problem and the fix
 

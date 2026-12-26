@@ -1,6 +1,6 @@
 // The window with its settings page, and the start of the program.
 using System; using System.Collections.Generic; using System.Drawing; using System.Drawing.Drawing2D; using System.IO; using System.Reflection; using System.Runtime.InteropServices; using System.Security.Principal; using System.Threading; using System.Windows.Forms;
-[assembly: AssemblyTitle("Uncap16")] [assembly: AssemblyVersion("1.6.0.0")]
+[assembly: AssemblyTitle("Uncap16")] [assembly: AssemblyVersion("1.6.1.0")]
 
 namespace A16 {
 class Settings {
@@ -16,6 +16,18 @@ static class OldName {
     public static void Adopt(string old, string data) {
         if (!Directory.Exists(old)) return; if (!Directory.Exists(data)) try { Directory.Move(old, data); return; } catch (IOException) { } catch (UnauthorizedAccessException) { }
         Directory.CreateDirectory(data); foreach (string f in new string[] { "unlocked.txt", "gpu-off.txt", "settings.ini" }) { string a = Path.Combine(old, f), b = Path.Combine(data, f); if (File.Exists(a) && !File.Exists(b)) File.Move(a, b); }
+    }
+}
+// Asked once, before the app changes anything on a laptop. "No" leaves the sensors only, and the next start asks again
+static class Risk {
+    const string Text = "Uncap16 changes power limits, fan control and GPU settings, and switches off part of the laptop's own temperature protection while it is needed.\n\n" +
+        "This can cause crashes, lost data, overheating or damaged hardware, and it may affect your warranty. Use it only if the cooling is clean and in good condition, and back up your data first.\n\n" +
+        "You use it at your own risk. There is no warranty, and as far as the law allows, the author is not liable for any damage.\n\nDo you accept this? With No, the app only shows sensors.";
+    public static bool Ask() { return MessageBox.Show(Text, "Uncap16", MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) == DialogResult.Yes; }
+    public static bool Accepted(string data, Func<bool> ask) {
+        // After a crash the laptop's protection or GPU has to be put back first; the question can wait for the next start
+        if (File.Exists(Path.Combine(data, "unlocked.txt")) || File.Exists(Path.Combine(data, "gpu-off.txt"))) return true;
+        Settings s = new Settings(Path.Combine(data, "settings.ini")); if (s.Get("risk", "") == "accepted") return true; if (!ask()) return false; s.Set("risk", "accepted"); return true;
     }
 }
 class Main : Form {
@@ -286,10 +298,10 @@ static class Program {
         }
         Engine eng = new Engine(dir, data); bool admin = new WindowsPrincipal(WindowsIdentity.GetCurrent()).IsInRole(WindowsBuiltInRole.Administrator), model = Wmi.Model().Contains("GAMING A16 CVH");
         AppDomain.CurrentDomain.UnhandledException += delegate { eng.Close(); }; AppDomain.CurrentDomain.ProcessExit += delegate { eng.Close(); }; Application.ThreadException += delegate(object o, ThreadExceptionEventArgs e) { eng.Close(); MessageBox.Show("Uncap16 stopped and put everything back.\n\n" + e.Exception.Message, "Uncap16"); Application.Exit(); };
-        Main f = new Main(eng, data); eng.Why = !model ? "this is not a GAMING A16 CVH" : "administrator rights are needed";
+        bool control = admin && model && !shot && Risk.Accepted(data, Risk.Ask); Main f = new Main(eng, data); eng.Why = !model ? "this is not a GAMING A16 CVH" : !admin ? "administrator rights are needed" : "the risk notice was not accepted";
         try {
             // Right after sign-in the NVIDIA driver may need a moment
-            for (int i = 0; ; i++) try { eng.Start(admin && model && !shot); break; } catch { if (!quiet || i >= 12) throw; Thread.Sleep(5000); }
+            for (int i = 0; ; i++) try { eng.Start(control); break; } catch { if (!quiet || i >= 12) throw; Thread.Sleep(5000); }
         } catch (Exception e) { eng.Close(); MessageBox.Show(e.Message, "Uncap16"); return 1; }
         IntPtr made = f.Handle;
         if (shot) { f.Show(); DateTime end = DateTime.Now.AddSeconds(4); while (DateTime.Now < end) { Application.DoEvents(); Thread.Sleep(30); } f.Shot(a[1], a.Length > 2 ? a[2] : "full", a.Length > 3 && a[3] == "light"); eng.Close(); return 0; }
