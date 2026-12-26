@@ -80,7 +80,7 @@ class Overlay : Glass {
     public void Update(Snapshot s, string mode, double fps) {
         parts.Clear(); if (fps > 0) Add("FPS", fps.ToString("0"), Look.GlassText, "", Look.GlassText, 64);
         Add("CPU", s.CpuW < 0 ? "--" : (s.Cut ? "CUT " : "") + s.CpuW.ToString("0") + " W", s.Cut ? Look.GlassCrit : Look.GlassText, s.CpuT < 0 ? "" : s.CpuT + "°", Look.GlassTone(s.CpuT, Unlocker.CpuWarm, Unlocker.CpuStop), 138);
-        Add("GPU", s.GpuW.ToString("0") + " W", Look.GlassText, s.GpuT + "°", Look.GlassTone(s.GpuT, Unlocker.GpuWarm, Unlocker.GpuStop), 112); if (s.Mem > 0) Add("Memory", s.Mem.ToString("0") + "°", Look.GlassTone(s.Mem, Unlocker.MemWarm, Unlocker.MemStop), "", Look.GlassText, 92);
+        if (s.GpuOff) Add("GPU", "off", Look.GlassText, "", Look.GlassText, 112); else Add("GPU", s.GpuW.ToString("0") + " W", Look.GlassText, s.GpuT + "°", Look.GlassTone(s.GpuT, Unlocker.GpuWarm, Unlocker.GpuStop), 112); if (s.Mem > 0) Add("Memory", s.Mem.ToString("0") + "°", Look.GlassTone(s.Mem, Unlocker.MemWarm, Unlocker.MemStop), "", Look.GlassText, 92);
         right = s.Unlock == "open" && s.CpuGoal < s.CpuWant ? "CPU held at " + s.CpuGoal + " W" : mode;
         int w = Look.Px(28 + 122); foreach (Part p in parts) w += Look.Px(p.W + 16); Rectangle r = Fps.Front().Bounds; Place(r.X + Look.Px(12), r.Y + Look.Px(12), w, Look.Px(36)); Invalidate();
     }
@@ -140,6 +140,13 @@ public static class Panel {
         }
         return null;
     }
+    static bool Nvidia(Dev a) { return a.Id.ToUpperInvariant().Contains("VEN_10DE"); }
+    // Whether any screen in use runs on the NVIDIA GPU, or only the given one
+    public static bool OnNvidia(string only = null) {
+        for (uint i = 0; i < 16; i++) { Dev a = new Dev(); a.Size = (uint)Marshal.SizeOf(typeof(Dev)); if (!EnumDisplayDevicesW(null, i, ref a, 0)) break; if ((a.State & 1) != 0 && (only == null || a.Name == only) && Nvidia(a)) return true; } return false;
+    }
+    // The GPU the laptop's own screen hangs on: 1 = NVIDIA, 0 = Intel, -1 = the screen is off
+    public static int Wired() { string d = Find(); return d == null ? -1 : OnNvidia(d) ? 1 : 0; }
     public static int Rate() { string d = Find(); Mode m = New(); return d != null && EnumDisplaySettingsW(d, -1, ref m) ? (int)m.Hz : -1; }
     public static bool To60() {
         string d = Find(); Mode now = New(); if (d == null || !EnumDisplaySettingsW(d, -1, ref now)) return false; if (now.Hz <= 60) return true;

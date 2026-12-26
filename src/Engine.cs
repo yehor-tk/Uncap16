@@ -20,7 +20,7 @@ public class Profile {
     public static Profile Idle() { return New("Laptop default", -1, 0, ""); }
 }
 public class Snapshot {
-    public double CpuW = -1, CpuGhz = -1, GpuW, GpuLimit, Mem = -1; public long CpuT = -1, Fan1 = -1, Fan2 = -1; public int GpuT, GpuMhz, LimitMhz, Board = -1, Board2 = -1, BoardB = -1, Reason = -1, Rule = -1, CpuGoal, CpuWant, Level = -1; public bool Cut, FansFull, Mains = true; public string Unlock = "";
+    public double CpuW = -1, CpuGhz = -1, GpuW, GpuLimit, Mem = -1; public long CpuT = -1, Fan1 = -1, Fan2 = -1; public int GpuT, GpuMhz, LimitMhz, Board = -1, Board2 = -1, BoardB = -1, Reason = -1, Rule = -1, CpuGoal, CpuWant, Level = -1; public bool Cut, FansFull, GpuOff, Mains = true; public string GpuNote = ""; public string Unlock = "";
 }
 // Remembers that the laptop's rule is off, so it is always switched on again: by the app, by the next start, or by the second process.
 public static class Undo {
@@ -41,7 +41,7 @@ public static class Undo {
         using (EventWaitHandle e = new EventWaitHandle(false, EventResetMode.AutoReset, Beat)) while (true) {
             if (e.WaitOne(15000) || e.WaitOne(5000)) continue;
             if (!Needed(data)) return 0;
-            bool ok = true; try { Gpu.Open(); } catch { ok = false; } Board.Open(Path.Combine(dir, "LpcACPIEC.bin")); ok &= Run(data); ok &= Firmware.FansAuto();
+            bool ok = true; try { if (GpuPower.Present()) Gpu.Open(); else Gpu.Off = true; } catch { ok = false; } Board.Open(Path.Combine(dir, "LpcACPIEC.bin")); ok &= Run(data); ok &= Firmware.FansAuto();
             try { CpuPower.Open(Path.Combine(dir, "IntelMSR.bin")); Gpu.FreeClock(); } catch { ok = false; }      // opening puts a lowered CPU limit back
             try { File.AppendAllText(Path.Combine(data, "watch.log"), DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss") + (ok ? " app stopped, everything put back" : " app stopped, NOT everything put back") + Environment.NewLine); } catch { }
             return ok ? 0 : 1;
@@ -77,8 +77,8 @@ public class Engine {
     void Say(string m) { Action<string> h = Message; if (h != null) h(m); }
 
     public void Start(bool control) {
-        Gpu.Open(); maxClock = Gpu.MaxClock(); if (!GpuMemory.Open()) Say("GPU memory temperature not available");
-        CanControl = control;
+        if (GpuPower.Present()) OpenGpu(); else Gpu.Off = true;
+        CanControl = control; GpuPower.Remember(data);
         if (control) {
             try { CpuPower.Open(Path.Combine(dir, "IntelMSR.bin")); } catch (Exception e) { Say("CPU limit not available: " + e.Message); }
             try { if (!Board.Open(Path.Combine(dir, "LpcACPIEC.bin"))) Say("Board sensor not available"); } catch (Exception e) { Say("Board sensor not available: " + e.Message); }
@@ -87,7 +87,49 @@ public class Engine {
             // Exit goes back to the level the laptop runs now
             lock (hw) { Gpu.FreeClock(); Gpu.FreeMem(); if (Firmware.Get(106) == 1 || Firmware.Get(103) == 1) Firmware.FansAuto(); int m = Board.FanMode(); home = m == 1 ? 0 : m == 0 ? 1 : 2; }
         }
+        if (control) try { mux = Firmware.Mux(); int w = mux < 0 ? 0 : Panel.Wired(); wired = w < 0 ? mux == 1 : w == 1; } catch { mux = -1; }
         thread = new Thread(Loop); thread.IsBackground = true; thread.Start();
+    }
+    void OpenGpu() { Gpu.Open(); maxClock = Gpu.MaxClock(); if (!GpuMemory.Open()) Say("GPU memory temperature not available"); }
+
+    // GPU modes. Both = Intel, with NVIDIA for games. Intel = NVIDIA without power. Nvidia = the laptop screen hangs on NVIDIA as well, from the next restart on
+    public enum Gpus { Both, Intel, Nvidia }
+    int mux = -1; bool wired, gpuBusy, gpuHold, gpuTold; Gpus gpus; bool gpuBattery; readonly GpuPlan plan = new GpuPlan(); string gpuNote = "";
+    public bool CanSwitchGpu { get { return mux >= 0; } }
+    public Gpus GpuMode { get { return gpus; } }
+    public bool GpuStoredNvidia { get { return mux == 1; } }
+    public void SetGpu(Gpus g, bool battery) { lock (hw) { gpus = g; gpuBattery = battery; gpuTold = true; plan.Reset(); } }
+    // Once per second, under the lock. The switching itself runs beside the loop, which goes on watching the CPU and the board meanwhile
+    string GpuStep(double dt, bool mains, double watts) {
+        // Nothing before the window has passed on the saved choice, otherwise a stored "NVIDIA only" would be undone at every start
+        if (!gpuTold || !CanControl || mux < 0 || gpuBusy || gpuHold || closed) return null; bool present = GpuPower.Present(), nvidia = gpus == Gpus.Nvidia;
+        // First the power, then the setting for the next start: never "NVIDIA only" with a GPU that stays off
+        bool stored = nvidia && mux != 1 && present && GpuPower.Stored;
+        if (nvidia != (mux == 1) && !stored && (!nvidia || present && !Gpu.Off)) {
+            if (Firmware.SetMux(nvidia)) mux = nvidia ? 1 : 0; else { mux = Firmware.Mux(); gpus = mux == 1 ? Gpus.Nvidia : Gpus.Both; return "Problem with the GPU mode: the laptop did not take it"; }
+        }
+        int a = plan.Step(dt, gpus == Gpus.Intel, gpuBattery, mains, !nvidia && mux != 1 && !wired, present, Panel.OnNvidia(), Fps.FullScreen(), watts);
+        if (a == 0 && present && Gpu.Off && plan.Wait == "" && plan.Rested) a = 1;      // it came back by itself, take the driver back
+        gpuNote = stored ? "Restart once, then NVIDIA only can be set" : nvidia && mux == 1 && !wired ? "NVIDIA only after a restart" : !nvidia && wired ? "Changes after a restart" : plan.Wait != "" ? plan.Wait : !present ? "NVIDIA is off" : ""; if (a != 0) Run(a); return null;
+    }
+    void Run(int a) { gpuBusy = true; gpuNote = a > 0 ? "Turning NVIDIA on..." : "Turning NVIDIA off..."; Thread w = new Thread(delegate() { SwitchGpu(a > 0); }); w.IsBackground = true; w.Start(); }
+    void SwitchGpu(bool on) {
+        bool ok = false; string why = "";
+        try {
+            if (!on) lock (hw) { if (closed || gpuHold) return; Gpu.FreeClock(); Gpu.SetBoost(0); clock = null; applied = 0; GpuMemory.Close(); Gpu.Close(); }
+            ok = on ? GpuPower.TurnOn() : GpuPower.TurnOff();
+        } catch (Exception e) { why = ": " + e.Message; }
+        finally {
+            // On again, or it never went off: take the driver back, and in Full Power the GPU limits too
+            for (int i = 0; i < 15 && Gpu.Off; i++) { try { if (!GpuPower.Present()) break; lock (hw) { if (closed) break; OpenGpu(); if (now.Full && want == null && tweak == null) tweak = now; } } catch { Thread.Sleep(1000); } }
+            lock (hw) { plan.Done(ok); gpuBusy = false; }
+            if (!ok && !closed && !gpuHold) Say((on ? "The NVIDIA GPU did not come back" : "The NVIDIA GPU stays on, a program may still use it") + why);
+        }
+    }
+    // Before exit: without the app nothing would switch the GPU on again. Not when Windows shuts down, the choice stays for the next start then
+    public bool GpuBack() {
+        lock (hw) gpuHold = true; for (int i = 0; i < 240 && gpuBusy; i++) Thread.Sleep(250); if (!CanControl || mux < 0) return true;
+        try { return !gpuBusy && GpuPower.TurnOn() && !GpuPower.Stored; } catch { return false; }
     }
     public volatile bool GaveUp;       // set when the app stopped controlling because of repeated errors
     public void Apply(Profile p) { lock (hw) { want = p; tweak = null; GaveUp = false; } }
@@ -115,6 +157,7 @@ public class Engine {
         if (watcher == null || watcher.HasExited) watcher = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(typeof(Engine).Assembly.Location, "--watch \"" + data.TrimEnd('\\') + "\"") { UseShellExecute = false });
     }
     void Aim(Profile p, List<string> bad) {
+        if (Gpu.Off) { clock = null; applied = 0; return; }
         if (p.Gpu > 0) { if (clock == null) clock = new ClockController(maxClock); } else if (clock != null || Gpu.Limited) { clock = null; applied = 0; if (!Gpu.FreeClock()) bad.Add("GPU clock not freed"); }
         if (!Gpu.SetBoost(p.Boost)) bad.Add("GPU clock boost not accepted");
     }
@@ -135,13 +178,14 @@ public class Engine {
                     }
                     if (want != null) Switch();
                     double t = sw.Elapsed.TotalSeconds, dt = Math.Min(10, t - last); last = t; bool mains = Firmware.OnMains();
-                    int temp = Gpu.Temp(), mhz = Gpu.Clock(); double power = Gpu.Watts(), mem = GpuMemory.Temp();
+                    bool off = Gpu.Off; int temp = off ? 0 : Gpu.Temp(), mhz = off ? 0 : Gpu.Clock(); double power = off ? 0 : Gpu.Watts(), mem = off ? -1 : GpuMemory.Temp();
+                    string gpuSay = GpuStep(dt, mains, power); if (gpuSay != null) say = gpuSay;
                     if (tick % 2 == 0 || unlock != null) { cpuT = Firmware.CpuTemp(); f1 = Firmware.Fan1(); f2 = Firmware.Fan2(); }
                     int reason = CpuPower.Reason(); double exactW = CpuPower.Watts(); int rule = -1;
                     if (CanControl) {
                         if (clock != null) { int lim = clock.Step(now.Gpu, temp, mhz, power); if (Math.Abs(lim - applied) >= 15 || !Gpu.Limited) { Gpu.LimitClock(lim); applied = lim; } }
                         if (unlock != null) {
-                            rule = easy && tick % 5 != 0 ? 1 : Board.Rule(); Unlocker.Act a = unlock.Step(Math.Min(dt, 5), exactW, temp, cpuT, mem, board[0], board[1], Math.Min(f1, f2), rule, mains, (reason & 0x800) != 0 && exactW > 23 && exactW < 27 && ghz < 3.7);
+                            rule = easy && tick % 5 != 0 ? 1 : Board.Rule(); Unlocker.Act a = unlock.Step(Math.Min(dt, 5), exactW, off ? 30 : temp, cpuT, mem, board[0], board[1], Math.Min(f1, f2), rule, mains, (reason & 0x800) != 0 && exactW > 23 && exactW < 27 && ghz < 3.7);
                             if (unlock.Say != null) say = unlock.Say; bool ok = true;
                             if (a == Unlocker.Act.RuleOn) ok = Board.SetRule(true); else if (a == Unlocker.Act.Open) { Guard(); ok = Takeover.Run(); } else if (a == Unlocker.Act.Quiet) { Guard(); ok = Board.SetRule(false); }
                             else if (a == Unlocker.Act.Calm) { ok = Firmware.Level(now.Level(mains)); Thread.Sleep(1500); ok &= Board.SetRule(false); }
@@ -153,7 +197,7 @@ public class Engine {
                         if (cpuSet > 0 && tick % 9 == 0 && Math.Abs(CpuPower.Limit() - cpuSet) > 0.2) { CpuPower.Set(cpuSet); say = "CPU limit had changed, set again"; }
                     }
                     int level = now.Ac < 0 ? -1 : now.Level(mains);
-                    Snapshot s = new Snapshot(); s.CpuW = cpuW; s.CpuGhz = ghz; s.CpuT = cpuT; s.GpuT = temp; s.GpuMhz = mhz; s.GpuW = power; s.GpuLimit = Gpu.PowerLimit(); s.Mem = mem; s.Fan1 = f1; s.Fan2 = f2; s.LimitMhz = applied; s.FansFull = Firmware.FansManual; s.Board = board[0]; s.Board2 = board[1]; s.BoardB = board[2]; s.Reason = reason;
+                    Snapshot s = new Snapshot(); s.CpuW = cpuW; s.CpuGhz = ghz; s.CpuT = cpuT; s.GpuT = temp; s.GpuMhz = mhz; s.GpuW = power; s.GpuLimit = off ? 0 : Gpu.PowerLimit(); s.GpuOff = off; s.GpuNote = gpuNote; s.Mem = mem; s.Fan1 = f1; s.Fan2 = f2; s.LimitMhz = applied; s.FansFull = Firmware.FansManual; s.Board = board[0]; s.Board2 = board[1]; s.BoardB = board[2]; s.Reason = reason;
                     s.Mains = mains; s.Level = level; if (unlock != null) { s.Unlock = unlock.State; s.CpuGoal = cpuSet; s.CpuWant = now.Cpu; s.Rule = rule; }
                     // A real cut: 25 W, the CPU's own "power limit" flag, and a clock of 2.6 to 3.1 GHz. Ordinary light use can also be 25 W, but above 4 GHz.
                     // On battery the CPU is held low all the time, that is not a cut. Neither is Power Saving, where the laptop may go down to 20 W to stay quiet

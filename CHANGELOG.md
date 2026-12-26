@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.5.0 (2026-12-26)
+- GPU modes in Settings: Hybrid, Intel only (NVIDIA without power) and NVIDIA only (after a restart).
+- "Intel only on battery" turns NVIDIA off while unplugged and back on with the charger. It waits while a game or an external screen uses it.
+- Exit turns the NVIDIA GPU on again.
+
 ## 1.4.0 (2026-12-26)
 - New window: every limit is a handle on the bar that shows the reading. The charge limit is one handle too, 100 % means no limit.
 - Chart in watts or °C, with the values under the mouse. GPU clock in steps of 25 MHz.

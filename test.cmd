@@ -1,5 +1,5 @@
 @echo off
-rem Runs the simulator (cooling tables of the laptop, 44 checks), the key test and the window test. Changes nothing on the laptop.
+rem Runs the simulator (cooling tables of the laptop, GPU switching rules), the key test and the window test. Changes nothing on the laptop.
 setlocal
 cd /d "%~dp0"
 set CSC=%WINDIR%\Microsoft.NET\Framework64\v4.0.30319\csc.exe

@@ -1,0 +1,21 @@
+# GPU modes
+
+Read from GiMATE's service (GBT_NbSrv 26.09.07.01) and the ACPI tables of BIOS FB03. Not yet confirmed by switching on the laptop.
+
+## Commands
+
+| Command (ACPI-WMI) | Name | Values |
+|---|---|---|
+| Get 235 | getAiPowerCtlCapability | 2 = supported, also over a restart |
+| Get / Set 230 | GetPEG2orSG2 / SetPEG2orSG2 | 0 = hybrid, 1 = NVIDIA only, 2 = MS hybrid. CMOS byte 208, used at the next start |
+| Set 81 | SetNvPowerConfig | 3 = NVIDIA off, 4 = NVIDIA on. CMOS byte 215: 1 = off |
+
+Set 81 with 3 asks Windows to eject the GPU, and the ACPI method `_EJ0` then cuts its power. While CMOS byte 215 is 1, the firmware also cuts the power at every start.
+
+## Rules
+
+- **Never off with a screen on it.** The HDMI port hangs on NVIDIA, and with "NVIDIA only" the laptop screen too.
+- **Never "on" for a running GPU.** The ACPI method `_ON` clears the PCI command register, which could crash Windows. GiMATE does not do it either.
+- **Never "NVIDIA only" while "off" is stored.** The laptop would start with a dark screen. Byte 215 cannot be read, so the app keeps the file `gpu-off.txt` in its data folder.
+- **12 seconds between two switches**, as in GiMATE.
+- **Close NVML and NVAPI and stop `NVDisplay.ContainerLocalSystem` first**, otherwise Windows may refuse the eject. After "on" the driver needs about 7 seconds.

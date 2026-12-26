@@ -49,6 +49,12 @@ public static class Firmware {
     public static bool BoostIsOff() { return Get(231) == 1; }
     public static bool SetBoost(bool on) { return Set(231, (byte)(on ? 1 : 0)) && BoostIsOff() != on; }
 
+    // GPU modes, found in GiMATE's service and in the BIOS. 235: 2 = the laptop can switch its GPUs. 230 = which GPU the laptop screen hangs on, read by the BIOS at
+    // the next start: 1 = NVIDIA only, 0 or 2 = both. 81 = NVIDIA power: 3 = off, 4 = on. The BIOS remembers "off" over a restart
+    public static int Mux() { long v = Get(230); return Get(235) == 2 && v >= 0 && v <= 2 ? (int)v : -1; }
+    public static bool SetMux(bool nvidia) { return Set(230, (byte)(nvidia ? 1 : 0)) && Mux() == (nvidia ? 1 : 0); }
+    public static bool GpuPower(bool on) { return Set(81, (byte)(on ? 4 : 3)); }
+
     struct Power { public byte Line, Flag, Percent, Status; public int Left, Full; }
     [DllImport("kernel32.dll")] static extern bool GetSystemPowerStatus(out Power p);
     public static bool OnMains() { Power p; return GetSystemPowerStatus(out p) && p.Line == 1; }
@@ -182,10 +188,15 @@ public static class Gpu {
     [DllImport(N)] static extern int nvmlDeviceResetGpuLockedClocks(IntPtr d);
     [DllImport(N)] static extern int nvmlDeviceResetMemoryLockedClocks(IntPtr d);
     static IntPtr dev; static bool clockSet;
+    // True while the NVIDIA GPU has no power or is being switched. Limits then count as removed, since the driver forgets them
+    public static volatile bool Off;
+    // An open driver library would keep Windows from removing the GPU
+    [DllImport(N)] static extern int nvmlShutdown();
+    public static void Close() { Off = true; nvmlShutdown(); dev = IntPtr.Zero; clockSet = false; }
     static uint U(int r, uint v) { return r == 0 ? v : 0; }
     public static void Open() {
         int r = nvmlInit_v2(); if (r == 0) r = nvmlDeviceGetHandleByIndex_v2(0, out dev);
-        if (r != 0) throw new Exception("NVIDIA driver not available (code " + r + ")");
+        if (r != 0) throw new Exception("NVIDIA driver not available (code " + r + ")"); Off = false;
     }
     // Throws instead of returning 0: a missing temperature must not look like a cold GPU
     public static int Temp() { uint v; int r = nvmlDeviceGetTemperature(dev, 0, out v); if (r != 0) throw new Exception("GPU temperature not readable (code " + r + ")"); return (int)v; }
@@ -195,9 +206,9 @@ public static class Gpu {
     public static int MemClock() { uint v; return (int)U(nvmlDeviceGetClockInfo(dev, 2, out v), v); }
     public static int MaxClock() { uint v; return (int)U(nvmlDeviceGetMaxClockInfo(dev, 0, out v), v); }
     public static void LimitClock(int mhz) { int r = nvmlDeviceSetGpuLockedClocks(dev, 210, (uint)mhz); if (r != 0) throw new Exception("GPU clock limit failed (code " + r + ")"); clockSet = true; }
-    public static bool FreeClock() { bool ok = nvmlDeviceResetGpuLockedClocks(dev) == 0; if (ok) clockSet = false; return ok; }
+    public static bool FreeClock() { if (Off) return true; bool ok = nvmlDeviceResetGpuLockedClocks(dev) == 0; if (ok) clockSet = false; return ok; }
     // Older versions of this app also limited the memory clock
-    public static bool FreeMem() { return nvmlDeviceResetMemoryLockedClocks(dev) == 0; }
+    public static bool FreeMem() { return Off || nvmlDeviceResetMemoryLockedClocks(dev) == 0; }
     public static bool Limited { get { return clockSet; } }
 
     // Clock boost: more MHz at the same power. The driver forgets it at a restart
@@ -207,7 +218,7 @@ public static class Gpu {
     static Shift Core(int mhz) { Shift s = new Shift(); s.Version = (uint)(Marshal.SizeOf(typeof(Shift)) | (1 << 24)); s.MHz = mhz; return s; }
     public static int Boost() { try { Shift s = Core(0); return nvmlDeviceGetClockOffsets(dev, ref s) == 0 ? s.MHz : 0; } catch (EntryPointNotFoundException) { return 0; } }
     public static bool SetBoost(int mhz) {
-        if (mhz < 0 || mhz > 200) return false; if (Boost() == mhz) return true;
+        if (mhz < 0 || mhz > 200) return false; if (Off) return true; if (Boost() == mhz) return true;
         try { Shift s = Core(mhz); return nvmlDeviceSetClockOffsets(dev, ref s) == 0 && Math.Abs(Boost() - mhz) <= 15; } catch (EntryPointNotFoundException) { return false; }
     }
 }
@@ -226,9 +237,10 @@ public static class GpuMemory {
             InitFn init = Fn<InitFn>(0x0150E828); EnumFn en = Fn<EnumFn>(0xE5AC921F); therm = Fn<ThermFn>(0x65FE3AAD);
             IntPtr[] h = new IntPtr[64]; int n;
             if (init == null || en == null || therm == null || init() != 0 || en(h, out n) != 0 || n < 1) { therm = null; return false; }
-            gpu = h[0]; buf = Marshal.AllocHGlobal(Size); return Temp() > 0;
+            gpu = h[0]; if (buf == IntPtr.Zero) buf = Marshal.AllocHGlobal(Size); return Temp() > 0;
         } catch { therm = null; return false; }
     }
+    public static void Close() { if (therm == null) return; therm = null; try { InitFn unload = Fn<InitFn>(0xD22BDD7E); if (unload != null) unload(); } catch { } }
     // Degrees C, or -1 if the driver does not give a believable value
     public static double Temp() {
         if (therm == null) return -1;
@@ -237,6 +249,44 @@ public static class GpuMemory {
         if (therm(gpu, buf) != 0) return -1;
         double t = Marshal.ReadInt32(buf, 8 + MemoryIndex * 4) / 256.0;
         return t > 5 && t < 125 ? t : -1;
+    }
+}
+
+// Turns the NVIDIA GPU off and on, in the order of GiMATE's service: driver libraries closed, NVIDIA's own service stopped, the BIOS command, then Windows looks for devices.
+// Both take some seconds. The caller makes sure that no screen runs on the GPU.
+public static class GpuPower {
+    const string Service = "NVDisplay.ContainerLocalSystem";
+    [DllImport("cfgmgr32.dll", CharSet = CharSet.Unicode)] static extern int CM_Get_Device_ID_List_SizeW(out uint n, string filter, uint flags);
+    [DllImport("cfgmgr32.dll", CharSet = CharSet.Unicode)] static extern int CM_Get_Device_ID_ListW(string filter, char[] b, uint n, uint flags);
+    // Whether Windows has the NVIDIA GPU right now, also while its driver is still starting
+    public static bool Present() {
+        const string display = "{4d36e968-e325-11ce-bfc1-08002be10318}"; uint n;      // 0x300 = this class, connected devices only
+        if (CM_Get_Device_ID_List_SizeW(out n, display, 0x300) != 0) throw new Exception("Windows did not list the GPUs"); char[] b = new char[n + 1];
+        if (CM_Get_Device_ID_ListW(display, b, n, 0x300) != 0) throw new Exception("Windows did not list the GPUs"); return new string(b).ToUpperInvariant().Contains("VEN_10DE");
+    }
+    // The BIOS keeps "off" over a restart and cannot be asked, so a file remembers it. "NVIDIA only" together with a stored "off" would start with a dark screen
+    [DllImport("kernel32.dll")] static extern ulong GetTickCount64();
+    static string mark; public static void Remember(string data) {
+        // A GPU that is there after a restart shows that no "off" is stored, whatever the file says
+        mark = Path.Combine(data, "gpu-off.txt"); if (Stored && Present() && File.GetLastWriteTimeUtc(mark) < DateTime.UtcNow.AddMilliseconds(-(double)GetTickCount64())) File.Delete(mark);
+    }
+    public static bool Stored { get { return File.Exists(mark); } }
+    static bool Wait(bool present, int seconds) { for (int i = 0; i < seconds * 4; i++) { if (Present() == present) return true; Thread.Sleep(250); } return false; }
+    static void Scan() { ProcessStartInfo i = new ProcessStartInfo(Path.Combine(Environment.SystemDirectory, "pnputil.exe"), "/scan-devices"); i.CreateNoWindow = true; i.UseShellExecute = false; using (Process p = Process.Start(i)) p.WaitForExit(15000); }
+    static void Container(bool run) {
+        try { using (System.ServiceProcess.ServiceController s = new System.ServiceProcess.ServiceController(Service)) { if (run == (s.Status == System.ServiceProcess.ServiceControllerStatus.Running)) return; if (run) s.Start(); else s.Stop(); s.WaitForStatus(run ? System.ServiceProcess.ServiceControllerStatus.Running : System.ServiceProcess.ServiceControllerStatus.Stopped, TimeSpan.FromSeconds(8)); } } catch { }
+    }
+    // False = Windows or a program kept it. The BIOS still has "off" stored then, and it must stay: see TurnOn
+    public static bool TurnOff() {
+        File.WriteAllText(mark, "off"); Container(false); Thread.Sleep(500);
+        for (int i = 0; i < 2; i++) { if (!Firmware.GpuPower(false)) break; if (Wait(false, 3)) return true; Scan(); if (Wait(false, 2)) return true; }
+        Container(true); return false;
+    }
+    // Never sent to a GPU that is running: the BIOS would reset its PCI registers under the driver, and Windows could crash
+    public static bool TurnOn() {
+        if (Present()) { Container(true); return true; } bool ok = Firmware.GpuPower(true); if (ok) File.Delete(mark);
+        // The driver needs about 7 seconds. The BIOS tells Windows about the GPU itself, the scan is for the case that this got lost
+        if (!Wait(true, 7)) { Scan(); ok &= Wait(true, 8); } Container(true); return ok;
     }
 }
 

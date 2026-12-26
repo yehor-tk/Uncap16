@@ -1,6 +1,6 @@
 // The window with its settings page, and the start of the program.
 using System; using System.Collections.Generic; using System.Drawing; using System.Drawing.Drawing2D; using System.IO; using System.Reflection; using System.Runtime.InteropServices; using System.Security.Principal; using System.Threading; using System.Windows.Forms;
-[assembly: AssemblyTitle("A16 Control")] [assembly: AssemblyVersion("1.4.0.0")]
+[assembly: AssemblyTitle("A16 Control")] [assembly: AssemblyVersion("1.5.0.0")]
 
 namespace A16 {
 class Settings {
@@ -13,9 +13,9 @@ class Settings {
 class Main : Form {
     public const int W = 440, H = 604; const int GpuFull = 70, M = 16, In = W - 2 * M;
     readonly Engine eng; readonly Settings set; readonly string dir; readonly Profile[] presets = Profile.Presets(); Profile mode = Profile.Idle(); Snapshot last = new Snapshot(); BatteryInfo bat;
-    bool can, exiting, told, batteryBusy, onAc = true, once, onceAc, slowed; int ticks, acRow, boost, icon = -2;
+    bool shown; bool can, exiting, told, batteryBusy, gpuOff, onAc = true, once, onceAc, slowed; int ticks, acRow, boost, icon = -2;
     readonly Page home = new Page(), options = new Page(); readonly List<ModeButton> modes = new List<ModeButton>(); readonly Gate sCpu = new Gate(60, 25, 55, 45), sGpu = new Gate(75, 30, GpuFull, GpuFull), sChg = new Gate(100, 60, 100, 100); readonly Chart chart = new Chart();
-    readonly Switch cOver = new Switch(), cAuto = new Switch(), c60 = new Switch(); readonly PushButton bLess = new PushButton(), bMore = new PushButton(), bOnce = new PushButton(), bSet = new PushButton(), bBack = new PushButton(), bLogs = new PushButton(), bExit = new PushButton();
+    readonly Switch cOver = new Switch(), cAuto = new Switch(), c60 = new Switch(), cGpu = new Switch(); readonly List<ModeButton> gpus = new List<ModeButton>(); readonly PushButton bLess = new PushButton(), bMore = new PushButton(), bOnce = new PushButton(), bSet = new PushButton(), bBack = new PushButton(), bLogs = new PushButton(), bExit = new PushButton();
     readonly NotifyIcon tray = new NotifyIcon(); readonly TrayMenu menu = new TrayMenu(); readonly List<ToolStripMenuItem> menuModes = new List<ToolStripMenuItem>(); Icon[] dials = new Icon[0]; readonly System.Windows.Forms.Timer timer = new System.Windows.Forms.Timer(); readonly ToolTip tips = new ToolTip(); Overlay over; Toast toast; readonly LaptopKey key = new LaptopKey();
     // can = the app may change things; picture mode only pretends, the engine keeps its own flag
     // note = shown for a few seconds in place of the state text, stuck = a problem, shown until a mode is chosen, why = the reason for the laptop's own protection
@@ -48,8 +48,15 @@ class Main : Form {
         cAuto.Click += delegate { try { Autostart.Set(cAuto.Checked); Say(cAuto.Checked ? "Starts with Windows" : "Does not start with Windows"); } catch (Exception x) { Say(x.Message); } cAuto.Checked = Autostart.On; };
         Put(options, c60, M, 110, In, 64).Text = "60 Hz on battery"; c60.Sub = "Slows the laptop screen while unplugged to save power"; c60.Checked = set.Get("hz60", "") == "True"; c60.Click += delegate { set.Set("hz60", c60.Checked); Refresh60(); };
         tips.SetToolTip(c60, "Goes back to your normal refresh rate as soon as you plug in");
-        But(options, bLogs, "Open folder", M + In - 96, 346, 96, 32, "", delegate { string l = Path.Combine(dir, "logs"); Directory.CreateDirectory(l); System.Diagnostics.Process.Start("explorer.exe", "\"" + l + "\""); });
-        But(options, bExit, "Exit", M + In - 48, 420, 48, 32, "", delegate { Quit(); });
+        string[] gn = { "Hybrid", "Intel only", "NVIDIA only" }, gs = { "NVIDIA when needed", "NVIDIA off", "Needs a restart" }, gt = {
+            "Intel shows the picture, NVIDIA does the work in games. Fine for almost everything",
+            "Turns the NVIDIA GPU off completely, for the longest battery life and a cool laptop. Takes a few seconds.\nClose games first. The HDMI port needs NVIDIA, so the app waits while a screen is connected there",
+            "Games reach the laptop screen without the detour through Intel, for a few more frames. Uses more battery.\nThe laptop switches at the next restart, also on the way back" };
+        for (int i = 0; i < 3; i++) { Engine.Gpus q = (Engine.Gpus)i; ModeButton b = Put(options, new ModeButton(), M + 3 + i * 134.67, 211, 132.67, 48); b.Text = gn[i]; b.Sub = gs[i]; b.Click += delegate { ChooseGpu(q); }; tips.SetToolTip(b, gt[i]); gpus.Add(b); }
+        Put(options, cGpu, M, 264, In, 58).Text = "Intel only on battery"; cGpu.Sub = "Turns NVIDIA off while unplugged, once it is idle"; cGpu.Checked = set.Get("gpuDc", "") == "True"; cGpu.Click += delegate { set.Set("gpuDc", cGpu.Checked); eng.SetGpu(eng.GpuMode, cGpu.Checked); };
+        tips.SetToolTip(cGpu, "NVIDIA comes back a few seconds after you plug in. The app never turns it off under a full-screen game\nor while a screen is connected to the HDMI port. Belongs to Hybrid");
+        But(options, bLogs, "Open folder", M + In - 96, 461, 96, 32, "", delegate { string l = Path.Combine(dir, "logs"); Directory.CreateDirectory(l); System.Diagnostics.Process.Start("explorer.exe", "\"" + l + "\""); });
+        But(options, bExit, "Exit", M + In - 48, 522, 48, 32, "", delegate { Quit(); });
 
         // A limit set here before; without one the handle stands at 100 %
         sChg.Value = set.Get("chargeOn", "") == "True" ? set.Int("charge", 80, 60, 100) : 100; boost = set.Int("fullClock", 0, 0, 200);
@@ -96,18 +103,22 @@ class Main : Form {
         if (set.Get("chargeOn", "") == "") { long l = Firmware.ChargeLimit(); sChg.Value = Firmware.ChargePolicy() == 4 && l >= 60 && l <= 100 ? (int)l : 100; } else if (sChg.Value < 100) eng.SetCharge(true, sChg.Value);
         toast = new Toast(); key.Window += delegate { if (Visible && WindowState != FormWindowState.Minimized) Hide(); else Reveal(); }; key.Overlay += delegate { cOver.Checked = !cOver.Checked; ShowOverlay(cOver.Checked, true); }; key.Mode += NextMode;
         if (!key.Open(Handle)) Hear("The laptop's special keys are not available");
+        // "NVIDIA only" is a setting of the BIOS, so the laptop itself knows best
+        Engine.Gpus g = eng.GpuStoredNvidia ? Engine.Gpus.Nvidia : set.Get("gpu", "") == "Intel" ? Engine.Gpus.Intel : Engine.Gpus.Both; eng.SetGpu(g, cGpu.Checked); MarkGpu();
         Choose(Remembered(onAc)); Refresh60(); if (cOver.Checked) ShowOverlay(true, false);
     }
-    void Enable(bool c) { foreach (Control k in modes) k.Enabled = c; foreach (Control k in new Control[] { cAuto, cOver, c60 }) k.Enabled = c; foreach (ToolStripMenuItem i in menuModes) i.Enabled = c; sChg.Locked = !c; Mark(mode); }
+    void Enable(bool c) { foreach (Control k in modes) k.Enabled = c; foreach (Control k in new Control[] { cAuto, cOver, c60 }) k.Enabled = c; foreach (ToolStripMenuItem i in menuModes) i.Enabled = c; sChg.Locked = !c; MarkGpu(); Mark(mode); }
+    void ChooseGpu(Engine.Gpus g) { if (!can || !eng.CanSwitchGpu) return; set.Set("gpu", g); eng.SetGpu(g, cGpu.Checked); MarkGpu(); }
+    void MarkGpu() { bool c = can && eng.CanSwitchGpu; for (int i = 0; i < 3; i++) { gpus[i].Enabled = c; gpus[i].Checked = c && (int)eng.GpuMode == i; } cGpu.Enabled = c && eng.GpuMode == Engine.Gpus.Both; options.Invalidate(); }
     protected override void WndProc(ref Message m) { key.Message(ref m); base.WndProc(ref m); }
     void NextMode() { Profile n = presets[(Now() + 1) % presets.Length]; if (n.Full && !onAc) n = presets[0]; Choose(n.Full ? Mine() : n); ShowMode(); }
     void ShowMode() { toast.Modes(Array.ConvertAll(presets, delegate(Profile p) { return p.Name; }), Array.ConvertAll(presets, delegate(Profile p) { return Short(p); }), Now()); }
     string Short(Profile p) { return p.Full ? onAc ? "Your limits" : "Needs charger" : p.OnDemand ? "CPU first" : "Quiet"; }
     void Mark(Profile p) {
         mode = p; bool full = p.Full && can; for (int i = 0; i < 3; i++) { ModeButton b = modes[i]; b.Sub = Short(presets[i]); b.Checked = menuModes[i].Checked = presets[i].Name == p.Name; b.Faint = presets[i].Full && !onAc; b.Invalidate(); }
-        sCpu.Locked = sGpu.Locked = !full; if (full) { sCpu.Value = p.Cpu; sGpu.Value = p.Gpu > 0 ? p.Gpu : GpuFull; boost = p.Boost; } Buttons(); TrayIcon(); Bars();
+        sCpu.Locked = !full; sGpu.Locked = !full || gpuOff; if (full) { sCpu.Value = p.Cpu; sGpu.Value = p.Gpu > 0 ? p.Gpu : GpuFull; boost = p.Boost; } Buttons(); TrayIcon(); Bars();
     }
-    void Buttons() { bLess.Visible = bMore.Visible = mode.Full && can; bLess.Enabled = boost > 0; bMore.Enabled = boost < 200; bOnce.Visible = can && sChg.Value < 100; bOnce.Text = once ? "Stop at " + sChg.Value + " %" : "100 % once"; }
+    void Buttons() { bLess.Visible = bMore.Visible = mode.Full && can && !gpuOff; bLess.Enabled = boost > 0; bMore.Enabled = boost < 200; bOnce.Visible = can && sChg.Value < 100; bOnce.Text = once ? "Stop at " + sChg.Value + " %" : "100 % once"; }
     void Choose(Profile p) {
         if (!can) return; stuck = why = "";
         if (p.Full && !onAc) { set.Set("modeAc", p.Name); Say("Full Power starts when you plug in"); return; }
@@ -144,8 +155,8 @@ class Main : Form {
         if (ticks++ % 15 == 0 && !batteryBusy) { batteryBusy = true; ThreadPool.QueueUserWorkItem(delegate { BatteryInfo b = Wmi.Battery(); Ui(delegate { batteryBusy = false; ShowBattery(b); }); }); }
     }
     void Draw(Snapshot s) {
-        last = s; chart.Add(s.CpuW, s.GpuT > 0 ? s.GpuW : -1, s.CpuT, s.GpuT > 0 ? s.GpuT : -1, s.Mem); if (note != "" && DateTime.Now > noteEnd) { note = ""; options.Invalidate(); } Bars(); TrayIcon(); home.Invalidate();
-        menu.Values.Set(N(s.CpuW, "0") + " W", N(s.CpuT, "0") + " °C", s.GpuW.ToString("0") + " W", s.GpuT + " °C"); tray.Text = "A16 Control: " + (s.Cut ? "CPU cut" : mode.Name) + "\nCPU " + N(s.CpuW, "0") + " W, GPU " + s.GpuW.ToString("0") + " W, " + s.GpuT + " °C";
+        if (s.GpuNote != last.GpuNote) options.Invalidate(); last = s; if (s.GpuOff != gpuOff) { gpuOff = s.GpuOff; Mark(mode); } if (can && eng.CanSwitchGpu && !gpus[(int)eng.GpuMode].Checked) MarkGpu(); chart.Add(s.CpuW, s.GpuT > 0 ? s.GpuW : -1, s.CpuT, s.GpuT > 0 ? s.GpuT : -1, s.Mem); if (note != "" && DateTime.Now > noteEnd) { note = ""; options.Invalidate(); } Bars(); TrayIcon(); home.Invalidate();
+        menu.Values.Set(N(s.CpuW, "0") + " W", N(s.CpuT, "0") + " °C", s.GpuOff ? "off" : s.GpuW.ToString("0") + " W", s.GpuOff ? "" : s.GpuT + " °C"); tray.Text = "A16 Control: " + (s.Cut ? "CPU cut" : mode.Name) + "\nCPU " + N(s.CpuW, "0") + " W, GPU " + (s.GpuOff ? "off" : s.GpuW.ToString("0") + " W, " + s.GpuT + " °C");
     }
     void Bars() {
         bool known = can && mode.Ac >= 0; sCpu.Show(last.CpuW, last.Cut ? Look.CritFill : Look.Cpu, known ? mode.Cpu : -1); sGpu.Show(last.GpuW, Look.Gpu, known && last.GpuLimit > 0 ? last.GpuLimit : -1); sChg.Show(bat == null ? -1 : bat.Percent, Look.Battery, -1);
@@ -187,10 +198,10 @@ class Main : Form {
 
         Head(g, 116, "CPU", s.CpuGhz < 0 ? "" : s.CpuGhz.ToString("0.0") + " GHz", N(s.CpuT, "0") + " °C", 20, Look.Tone(s.CpuT, Unlocker.CpuWarm, Unlocker.CpuStop, Look.Text));
         Pair(g, 177, s.Cut ? "Cut to " + s.CpuW.ToString("0") + " W" : Held ? "Held at " + s.CpuGoal + " W" : "Using " + N(s.CpuW, "0") + " W", s.Cut ? Look.Crit : Look.Text, full ? "Limit " + sCpu.Value + " W" : known ? "Up to " + mode.Cpu + " W" : "");
-        Head(g, 204, "GPU", (s.GpuMhz / 1000.0).ToString("0.0") + " GHz", s.GpuT + " °C", 20, Look.Tone(s.GpuT, Unlocker.GpuWarm, Unlocker.GpuStop, Look.Text));
-        Pair(g, 265, "Using " + s.GpuW.ToString("0") + " W", Look.Text, full ? sGpu.Value >= GpuFull ? "No limit, about 70 W" : "Limit " + sGpu.Value + " W" : !known ? "" : s.GpuLimit > 0 ? "Up to " + s.GpuLimit.ToString("0") + " W" : "Set by the laptop");
-        Look.Write(g, s.Mem < 0 ? "Memory temperature not available" : "Memory " + s.Mem.ToString("0") + " °C" + (s.Mem >= Unlocker.MemWarm ? ", too warm" : ""), R(M, 285, 210, 32), 13, false, Look.Tone(s.Mem, Unlocker.MemWarm, Unlocker.MemStop, Look.Text), Look.Left);
-        if (full) { Look.Write(g, "Clock", R(230, 285, 46, 32), 13, false, Look.Dim, Look.Right); Look.Write(g, "+" + boost + " MHz", R(314, 285, 78, 32), 13, false, Look.Text, Look.Middle); }
+        bool on = !s.GpuOff; Head(g, 204, "GPU", !on ? "Only Intel is running" : (s.GpuMhz / 1000.0).ToString("0.0") + " GHz", on ? s.GpuT + " °C" : "Off", 20, Look.Tone(s.GpuT, Unlocker.GpuWarm, Unlocker.GpuStop, Look.Text));
+        if (!on) Pair(g, 265, "NVIDIA is off", Look.Text, "Change it in Settings"); else Pair(g, 265, "Using " + s.GpuW.ToString("0") + " W", Look.Text, full ? sGpu.Value >= GpuFull ? "No limit, about 70 W" : "Limit " + sGpu.Value + " W" : !known ? "" : s.GpuLimit > 0 ? "Up to " + s.GpuLimit.ToString("0") + " W" : "Set by the laptop");
+        if (on) Look.Write(g, s.Mem < 0 ? "Memory temperature not available" : "Memory " + s.Mem.ToString("0") + " °C" + (s.Mem >= Unlocker.MemWarm ? ", too warm" : ""), R(M, 285, 210, 32), 13, false, Look.Tone(s.Mem, Unlocker.MemWarm, Unlocker.MemStop, Look.Text), Look.Left);
+        if (full && on) { Look.Write(g, "Clock", R(230, 285, 46, 32), 13, false, Look.Dim, Look.Right); Look.Write(g, "+" + boost + " MHz", R(314, 285, 78, 32), 13, false, Look.Text, Look.Middle); }
         using (Pen p = new Pen(Look.Line)) { g.DrawLine(p, P(M), P(323), P(M + In), P(323)); g.DrawLine(p, P(M), P(546), P(M + In), P(546)); }
 
         BatteryInfo b = bat; bool ok = b != null && b.Percent >= 0; string rate = ok && Math.Abs(b.RateW) > 0.5 ? ", " + Math.Abs(b.RateW).ToString("0") + " W" : "";
@@ -202,15 +213,16 @@ class Main : Form {
     }
     string HomeTip(Point p) {
         if (R(M, 60, In - 112, 54).Contains(p)) return heard != "" ? heard : mode.Help; if (R(M + In - 110, 60, 110, 54).Contains(p)) return "Fans " + N(last.Fan1, "0") + " and " + N(last.Fan2, "0") + " rpm" + (last.Board > 0 ? "\nBoard " + last.Board + " °C, fine below " + Unlocker.BoardWarm : "");
-        if (R(M, 285, 210, 32).Contains(p)) return "Fine below " + Unlocker.MemWarm + " °C"; if (bat != null && bat.Percent >= 0 && R(M, 460, In, 25).Contains(p)) return "Holds " + bat.FullWh.ToString("0") + " of " + bat.DesignWh.ToString("0") + " Wh when full, " + bat.Cycles + " cycles"; return "";
+        if (!last.GpuOff && R(M, 285, 210, 32).Contains(p)) return "Fine below " + Unlocker.MemWarm + " °C"; if (bat != null && bat.Percent >= 0 && R(M, 460, In, 25).Contains(p)) return "Holds " + bat.FullWh.ToString("0") + " of " + bat.DesignWh.ToString("0") + " Wh when full, " + bat.Cycles + " cycles"; return "";
     }
     void DrawOptions(Graphics g) {
-        Look.Write(g, "Settings", R(48, 8, 200, 32), 18, true, Look.Text, Look.Left); using (Pen p = new Pen(Look.Line)) foreach (int y in new int[] { 109, 174, 333, 392 }) g.DrawLine(p, P(M), P(y), P(M + In), P(y));
-        Look.Write(g, "Laptop keys", R(M, 192, 200, 20), 14, true, Look.Text, Look.Left); string[] k = { "GiMATE", "Fn + F7", "Fn + GiMATE" }, t = { "Open or hide this window", "Next mode", "Overlay on or off" };
-        for (int i = 0; i < 3; i++) { Rectangle r = new Rectangle(P(M), P(222 + 34 * i), Look.Wide(k[i], 12, false) + P(18), P(24)); Look.Frame(g, r, 5, Look.Line, P(1)); Look.Write(g, k[i], r, 12, false, Look.Text, Look.Middle); Look.Write(g, t[i], R(M + 132, 222 + 34 * i, 270, 24), 13, false, Look.Text, Look.Left); }
-        Look.Write(g, "Logs", R(M, 343, 200, 20), 14, false, Look.Text, Look.Left); Look.Write(g, "Temperatures, power and limits under load", R(M, 364, 300, 17), 12, false, Look.Dim, Look.Left);
-        Look.Write(g, "Exit", R(M, 402, 200, 20), 14, false, Look.Text, Look.Left); Look.Write(g, "Gives every limit back to the laptop. Closing the window only hides it and keeps your mode on.", R(M, 423, 330, 36), 12, false, Look.Dim, TextFormatFlags.NoPadding | TextFormatFlags.WordBreak);
-        Version v = Assembly.GetExecutingAssembly().GetName().Version; Look.Write(g, note != "" ? note : "Version " + v.Major + "." + v.Minor + "." + v.Build, R(M, 570, In, 20), 12, false, Look.Dim, Look.Left);
+        Look.Write(g, "Settings", R(48, 8, 200, 32), 18, true, Look.Text, Look.Left); using (Pen p = new Pen(Look.Line)) foreach (int y in new int[] { 109, 174, 323, 450, 504 }) g.DrawLine(p, P(M), P(y), P(M + In), P(y));
+        string gn = !can ? "" : !eng.CanSwitchGpu && !shown ? "Not available on this laptop" : last.GpuNote; Look.Write(g, "GPU", R(M, 183, 60, 20), 14, true, Look.Text, Look.Left); Look.Write(g, gn, R(M + 60, 184, In - 60, 20), 12, false, Look.Dim, Look.Right); Look.Fill(g, R(M, 208, In, 54), 9, Look.Hover);
+        Look.Write(g, "Laptop keys", R(M, 332, 200, 20), 14, true, Look.Text, Look.Left); string[] k = { "GiMATE", "Fn + F7", "Fn + GiMATE" }, t = { "Open or hide this window", "Next mode", "Overlay on or off" };
+        for (int i = 0; i < 3; i++) { Rectangle r = new Rectangle(P(M), P(360 + 28 * i), Look.Wide(k[i], 12, false) + P(18), P(24)); Look.Frame(g, r, 5, Look.Line, P(1)); Look.Write(g, k[i], r, 12, false, Look.Text, Look.Middle); Look.Write(g, t[i], R(M + 132, 360 + 28 * i, 270, 24), 13, false, Look.Text, Look.Left); }
+        Look.Write(g, "Logs", R(M, 458, 200, 20), 14, false, Look.Text, Look.Left); Look.Write(g, "Temperatures, power and limits under load", R(M, 479, 300, 17), 12, false, Look.Dim, Look.Left);
+        Look.Write(g, "Exit", R(M, 511, 200, 20), 14, false, Look.Text, Look.Left); Look.Write(g, "Gives everything back to the laptop and turns NVIDIA on. Closing the window only hides it and keeps your mode on.", R(M, 532, 330, 36), 12, false, Look.Dim, TextFormatFlags.NoPadding | TextFormatFlags.WordBreak);
+        Version v = Assembly.GetExecutingAssembly().GetName().Version; Look.Write(g, note != "" ? note : "Version " + v.Major + "." + v.Minor + "." + v.Build, R(M, 577, In, 20), 12, false, Look.Dim, Look.Left);
     }
     void ShowBattery(BatteryInfo b) {
         bat = b; Bars(); home.Invalidate(); if (once && b.Percent >= 0) { if (b.Percent >= 99 || onceAc && !b.Ac) Once(false); onceAc |= b.Ac; }
@@ -220,16 +232,18 @@ class Main : Form {
     protected override void OnFormClosing(FormClosingEventArgs e) {
         if (!exiting && e.CloseReason == CloseReason.UserClosing) { e.Cancel = true; Hide(); if (!told) { told = true; tray.ShowBalloonTip(4000, "Still running", "A16 Control keeps your mode on. Use Exit to put everything back.", ToolTipIcon.Info); } return; }
         timer.Stop(); Microsoft.Win32.SystemEvents.UserPreferenceChanged -= Changed; if (once) eng.SetCharge(true, sChg.Value); if (slowed) try { Panel.Back(); } catch { } Fps.Stop(); if (over != null) over.Hide();
-        bool ok = eng.Close(); tray.Visible = false; if (!ok && e.CloseReason == CloseReason.UserClosing) MessageBox.Show("Some limits could not be removed. A restart clears them.", "A16 Control"); base.OnFormClosing(e);
+        // At a shutdown the GPU stays as it is; the app goes on with it at the next start
+        bool gpu = true; if (exiting) { Hide(); tray.Visible = false; gpu = eng.GpuBack(); }
+        bool ok = eng.Close(); tray.Visible = false; if (!gpu && e.CloseReason == CloseReason.UserClosing) MessageBox.Show("The NVIDIA GPU may be off after the next restart. Start A16 Control again to turn it on.", "A16 Control"); if (!ok && e.CloseReason == CloseReason.UserClosing) MessageBox.Show("Some limits could not be removed. A restart clears them.", "A16 Control"); base.OnFormClosing(e);
     }
-    // Pictures of the window with made-up numbers, for checking the layout: --shot file [full | balanced | saving | battery | warm | cut | sensors | settings | heat] [light | dark] [scale]. Changes nothing on the laptop
+    // Pictures of the window with made-up numbers, for checking the layout: --shot file [full | balanced | saving | battery | warm | cut | sensors | settings | intel | heat] [light | dark] [scale]. Changes nothing on the laptop
     static void Picture(Control c, string file) { using (Bitmap b = new Bitmap(c.Width, c.Height)) { c.DrawToBitmap(b, new Rectangle(0, 0, c.Width, c.Height)); b.Save(file); } }
     public void Shot(string file, string kind, bool light) {
-        timer.Stop(); Look.Use(!light); Theme(); bool sensors = kind == "sensors", warm = kind == "warm", cut = kind == "cut", dc = kind == "battery", saving = kind == "saving" || dc, balanced = kind == "balanced", full = !sensors && !saving && !balanced; can = !sensors; onAc = !dc; Random r = new Random(4); chart.Clear();
+        timer.Stop(); Look.Use(!light); Theme(); bool sensors = kind == "sensors", warm = kind == "warm", cut = kind == "cut", dc = kind == "battery" || kind == "intel", saving = kind == "saving" || dc, balanced = kind == "balanced", full = !sensors && !saving && !balanced; can = !sensors; onAc = !dc; Random r = new Random(4); chart.Clear();
         for (int i = 0; i < 280; i++) { double up = i < 55 ? 0 : Math.Min(1, (i - 55) / 120.0); chart.Add((cut && i > 240 ? 25 : saving ? 12 : i < 55 ? 16 : balanced ? 50 : sensors ? 18 : 45) + r.NextDouble() * 2, (full && i >= 55 ? 68 : 8) + r.NextDouble() * 2, (saving ? 51 : 58 + 23 * Math.Sqrt(up)) + r.NextDouble() * 2, 47 + (full ? 34 : 10) * up + r.NextDouble(), 50 + (full ? 37 : 14) * up + r.NextDouble()); }
         Snapshot s = new Snapshot(); s.CpuW = cut ? 25 : warm ? 40 : full ? 45 : balanced ? 50 : 12; s.CpuGhz = cut ? 2.8 : saving ? 2.6 : 4.4; s.CpuT = saving ? 52 : 82; s.GpuT = warm ? 87 : full ? 81 : 60; s.GpuW = full ? 69 : 9; s.GpuMhz = full ? 2410 : 900; s.GpuLimit = full ? 70 : saving ? 50 : 55; s.Mem = warm ? 93 : full ? 87 : 66; s.Board = 62; s.Fan1 = full ? 6500 : saving ? 2200 : 4000; s.Fan2 = s.Fan1 - 80;
-        s.FansFull = full; s.Level = sensors ? -1 : full ? 2 : saving ? 0 : 1; s.Unlock = full ? "open" : balanced ? "quiet" : ""; s.CpuWant = 45; s.CpuGoal = warm ? 40 : 45; s.Cut = cut; bat = new BatteryInfo(); bat.Percent = dc ? 64 : 78; bat.Ac = !dc; bat.RateW = dc ? -21 : 0; bat.FullWh = 74; bat.DesignWh = 76; bat.Cycles = 41;
-        Enable(!sensors); Mark(full ? Profile.FullPower(45, 0, 50) : sensors ? Profile.Idle() : presets[saving ? 0 : 1]); sChg.Value = 80; Buttons(); cOver.Checked = !sensors; if (kind == "settings") Turn(true); Draw(s); note = stuck = ""; if (kind == "heat") { chart.Heat = true; stuck = "Problem with the board sensors, so the 25 W rule stays on; GPU clock boost not accepted"; } Application.DoEvents(); Picture(kind == "settings" ? options : home, file);
+        s.FansFull = full; s.Level = sensors ? -1 : full ? 2 : saving ? 0 : 1; s.Unlock = full ? "open" : balanced ? "quiet" : ""; s.CpuWant = 45; s.CpuGoal = warm ? 40 : 45; s.Cut = cut; if (kind == "intel") { s.GpuOff = true; s.GpuT = s.GpuMhz = 0; s.GpuW = s.GpuLimit = 0; s.Mem = -1; chart.Clear(); } s.GpuNote = kind == "settings" ? "NVIDIA stays on for the external screen" : ""; bat = new BatteryInfo(); bat.Percent = dc ? 64 : 78; bat.Ac = !dc; bat.RateW = dc ? -21 : 0; bat.FullWh = 74; bat.DesignWh = 76; bat.Cycles = 41;
+        Enable(!sensors); Mark(full ? Profile.FullPower(45, 0, 50) : sensors ? Profile.Idle() : presets[saving ? 0 : 1]); sChg.Value = 80; Buttons(); cOver.Checked = !sensors; if (kind == "settings") { shown = true; for (int i = 0; i < 3; i++) { gpus[i].Enabled = true; gpus[i].Checked = i == 0; } cGpu.Enabled = cGpu.Checked = true; Turn(true); } Draw(s); note = stuck = ""; if (kind == "heat") { chart.Heat = true; stuck = "Problem with the board sensors, so the 25 W rule stays on; GPU clock boost not accepted"; } Application.DoEvents(); Picture(kind == "settings" ? options : home, file);
         if (kind == "full" || warm || cut) { using (Overlay o = new Overlay()) { o.Update(s, mode.Name, 87); Picture(o, file + ".overlay.png"); } }
         if (kind == "full") {
             toast = new Toast(); ShowMode(); Picture(toast, file + ".mode.png"); toast.Say("Overlay on", "Shows in full-screen games"); Picture(toast, file + ".text.png"); toast.Hide(); menu.Show(new Point(0, 0)); Application.DoEvents(); Picture(menu, file + ".menu.png"); menu.Close();

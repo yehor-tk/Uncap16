@@ -77,6 +77,27 @@ public class Unlocker {
     }
 }
 
+// When the NVIDIA GPU goes off and on again. It may only go off while no screen runs on it: the HDMI port hangs on it, and with "NVIDIA only" the laptop's own
+// screen too. On battery it also waits until nothing uses it, because a running game would crash.
+public class GpuPlan {
+    public const double Gap = 12, IdleW = 20, IdleFor = 10;      // Gap = seconds between two switches, the same as GiMATE keeps
+    public string Wait = ""; double idle, since = Gap; int fails; bool was = true;
+    public bool Rested { get { return since >= Gap; } }
+    // The user chose something, so failed tries no longer count
+    public void Reset() { fails = 0; idle = 0; }
+    public void Done(bool ok) { since = 0; idle = 0; fails = ok ? 0 : fails + 1; }
+    // intel: "Intel only" chosen. onBattery: the switch for battery. free: neither chosen nor stored as "NVIDIA only". Returns 1 = switch on, -1 = switch off, 0 = leave it
+    public int Step(double dt, bool intel, bool onBattery, bool mains, bool free, bool present, bool screen, bool game, double watts) {
+        Wait = ""; since += dt; if (mains != was) { was = mains; Reset(); } bool off = free && (intel || onBattery && !mains);
+        if (off != present) { idle = 0; return 0; }
+        if (fails >= 2) { Wait = off ? "NVIDIA could not be turned off" : "NVIDIA could not be turned on"; return 0; }
+        if (off && screen) { idle = 0; Wait = "NVIDIA stays on for the external screen"; return 0; }
+        if (off && !intel) { idle = !game && watts < IdleW ? idle + dt : 0; if (idle < IdleFor) { Wait = "Waiting until NVIDIA is idle"; return 0; } }
+        if (since < Gap) { Wait = off ? "Turning NVIDIA off..." : "Turning NVIDIA on..."; return 0; }
+        return off ? -1 : 1;
+    }
+}
+
 // Turns a GPU power target into a clock limit, one step per second.
 public class ClockController {
     public const int MinClock = 900, Hot = 87; readonly int max; public int Limit; double avg = -1;
