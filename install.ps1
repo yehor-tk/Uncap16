@@ -3,7 +3,7 @@ param([switch]$Elevated)
 # Refuses while a game is running, before asking for admin rights. A running A16 Control (1.2 or newer) is asked to exit, so it puts everything back first.
 $new = Join-Path $PSScriptRoot 'A16Control.exe'; $dir = 'C:\Program Files\A16 Control'; $exe = "$dir\A16Control.exe"; $note = Join-Path $PSScriptRoot 'install.txt'
 if (-not $Elevated) {
-    if (Get-Process -Name 'DuneSandbox*', 'BEService*', 'EasyAntiCheat*' -ErrorAction SilentlyContinue) { 'Dune or its anti-cheat is still running. Close the game first. Nothing was changed.'; return }
+    if (Get-Process -Name 'DuneSandbox*', 'BEService*', 'EasyAntiCheat*', 'Darktide*' -ErrorAction SilentlyContinue) { 'A game or its anti-cheat is still running. Close it first. Nothing was changed.'; return }
     if ((Get-FileHash $new).Hash -eq (Get-FileHash $exe).Hash) { 'This version is already installed.'; return }
     Remove-Item $note -Force -ErrorAction SilentlyContinue
     try { Start-Process powershell.exe -Verb RunAs -Wait -WindowStyle Hidden -ErrorAction Stop -ArgumentList "-NoProfile -ExecutionPolicy Bypass -File `"$PSCommandPath`" -Elevated" } catch { 'The admin prompt was declined. Nothing was changed.'; return }

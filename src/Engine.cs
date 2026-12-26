@@ -2,23 +2,22 @@
 using System; using System.Collections.Generic; using System.Diagnostics; using System.Globalization; using System.IO; using System.Threading;
 
 namespace A16 {
-// GiMATE's five modes with the performance level its own default lists give them, plugged in and on battery, and Full power.
+// Three modes. Each one is a firmware level (fans, GPU power) plus a CPU limit; Balanced and Full Power also deal with the laptop's 25 W rule.
+// Measured with all cores busy: 30 W = 3.5 GHz with quiet fans, 55 W = 4.6 GHz, no limit = 58 W and 4.7 GHz. So Balanced loses next to nothing at 55 W.
+// After about 1.5 minutes at 55 W the laptop's own long-term limit for the Balance level, 50 W, takes over: 4.5 GHz.
 public class Profile {
-    public static readonly string[] Levels = { "Silent", "Balance", "Turbo" }; public static readonly int[] CpuW = { 45, 50, 70 };       // long-term CPU limit in the controller's firmware, per level
-    public string Name, Help; public int Ac = -1, Dc = -1; public bool Full; public int Cpu = 45, Gpu, Boost;                                // the last three only count in Full power: CPU W, GPU W (0 = all it can take), GPU clock boost MHz
+    public static readonly string[] Levels = { "Silent", "Balance", "Turbo" };
+    public string Name, Help; public int Ac = -1, Dc = -1; public bool Full, OnDemand; public int Cpu, Gpu, Boost;      // CPU W; only in Full Power: GPU W (0 = all it can take), GPU clock boost MHz
     public int Level(bool mains) { return Full ? 2 : mains ? Ac : Dc; }
-    static Profile New(string name, int ac, int dc, string help) { Profile p = new Profile(); p.Name = name; p.Ac = ac; p.Dc = dc; p.Help = help; return p; }
+    static Profile New(string name, int level, int cpu, string help) { Profile p = new Profile(); p.Name = name; p.Ac = p.Dc = level; p.Cpu = cpu; p.Help = help; return p; }
     public static Profile FullPower(int cpu, int gpu, int boost) {
-        Profile p = New("Full power", 2, 2, "CPU and GPU at full power together, full fans, charger only. Switches off the laptop's own rule that cuts the CPU to 25 W,\nwatches the temperatures instead, and gives control back to the laptop if anything gets too hot"); p.Full = true; p.Cpu = cpu; p.Gpu = gpu; p.Boost = boost; return p;
+        Profile p = New("Full Power", 2, cpu, "For games. CPU and GPU at full power together, with your own limits. Full fans, charger only.\nThe laptop's rule that cuts the CPU to 25 W is off; the app watches the temperatures instead"); p.Full = true; p.Gpu = gpu; p.Boost = boost; return p;
     }
     public static Profile[] Presets() { return new Profile[] {
-        New("Power Saving", 0, 0, "GiMATE's Silent level: CPU up to 45 W, quiet fans, lowest GPU power"),
-        New("Online Meeting", 1, 0, "Balance level plugged in, Silent on battery. The same power as Balanced;\nGiMATE's microphone and sound options are not part of this app"),
-        New("Balanced", 1, 0, "Balance level plugged in (CPU up to 50 W), Silent on battery"),
-        New("Creator", 2, 0, "Turbo level plugged in (CPU up to 70 W), Silent on battery"),
-        New("Game", 2, 1, "Turbo level plugged in (CPU up to 70 W), Balance on battery"),
-        FullPower(45, 0, 0) }; }
-    public static Profile Idle() { return New("Laptop default", -1, -1, ""); }
+        New("Power Saving", 0, 30, "For reading, video and battery. CPU up to 30 W, lowest GPU power, quiet fans.\nIf the laptop is warm it lowers the CPU to about 20 W by itself, to stay quiet"),
+        First(), FullPower(45, 0, 0) }; }
+    static Profile First() { Profile p = New("Balanced", 1, 55, "For coding and everyday work: the CPU comes first with up to 55 W, about 50 W in long jobs, and the GPU gets up to 55 W.\nQuiet as long as nothing big runs. The app keeps the laptop from cutting the CPU to 25 W during long jobs"); p.OnDemand = true; return p; }
+    public static Profile Idle() { return New("Laptop default", -1, 0, ""); }
 }
 public class Snapshot {
     public double CpuW = -1, CpuGhz = -1, GpuW, GpuLimit, Mem = -1; public long CpuT = -1, Fan1 = -1, Fan2 = -1; public int GpuT, GpuMhz, LimitMhz, Board = -1, Board2 = -1, BoardB = -1, Reason = -1, Rule = -1, CpuGoal, CpuWant, Level = -1; public bool Cut, FansFull, Mains = true; public string Unlock = "";
@@ -92,7 +91,7 @@ public class Engine {
     }
     public volatile bool GaveUp;       // set when the app stopped controlling because of repeated errors
     public void Apply(Profile p) { lock (hw) { want = p; tweak = null; GaveUp = false; } }
-    // A slider moved in Full power: change the numbers without switching the mode off and on
+    // A slider moved in Full Power: change the numbers without switching the mode off and on
     public void Adjust(Profile p) { lock (hw) { if (want != null) want = p; else tweak = p; } }
     public void Reapply() { lock (hw) { if (want == null && now.Ac >= 0) want = now; } }
 
@@ -103,17 +102,17 @@ public class Engine {
         try { if (!CpuPower.Restore()) bad.Add("CPU limit not removed"); } catch (Exception e) { bad.Add("CPU limit: " + e.Message); }
         if (!Gpu.FreeClock()) bad.Add("GPU clock not freed");
         if (!Firmware.Level(level)) bad.Add("the laptop did not take the " + Profile.Levels[level] + " level");
-        if (p.Full) {
-            try { Firmware.FansFull(); } catch (Exception e) { Firmware.FansAuto(); bad.Add("fans: " + e.Message); }
-            if (!Board.Ready || !CpuPower.Ready) bad.Add("board sensors or CPU limit, so the 25 W rule stays on");
-            if (bad.Count == 0) {
-                Undo.Note(data); if (beat == null) beat = new EventWaitHandle(false, EventResetMode.AutoReset, Undo.Beat); beat.Set();
-                if (watcher == null || watcher.HasExited) watcher = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(typeof(Engine).Assembly.Location, "--watch \"" + data.TrimEnd('\\') + "\"") { UseShellExecute = false });
-                if (!Firmware.BoostIsOff() && !Firmware.SetBoost(false)) bad.Add("Dynamic Boost still on");
-                unlock = new Unlocker(p.Cpu); cpuSet = p.Cpu; CpuPower.Set(cpuSet); Aim(p, bad);
-            }
-        }
+        if (p.Full) try { Firmware.FansFull(); } catch (Exception e) { Firmware.FansAuto(); bad.Add("fans: " + e.Message); }
+        if (!CpuPower.Ready) bad.Add("the CPU limit"); else { cpuSet = p.Cpu; CpuPower.Set(cpuSet); }
+        if ((p.Full || p.OnDemand) && !Board.Ready) bad.Add("the board sensors, so the 25 W rule stays on");
+        if (bad.Count == 0 && p.OnDemand) unlock = new Unlocker(p.Cpu, true);
+        if (bad.Count == 0 && p.Full) { Guard(); if (!Firmware.BoostIsOff() && !Firmware.SetBoost(false)) bad.Add("Dynamic Boost still on"); unlock = new Unlocker(p.Cpu); Aim(p, bad); }
         Say(bad.Count > 0 ? "Problem with " + string.Join("; ", bad.ToArray()) : p.Name + " mode on");
+    }
+    // Before the rule goes off: leave a note for the next start, and have the second process watch this one
+    void Guard() {
+        Undo.Note(data); if (beat == null) beat = new EventWaitHandle(false, EventResetMode.AutoReset, Undo.Beat); beat.Set();
+        if (watcher == null || watcher.HasExited) watcher = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(typeof(Engine).Assembly.Location, "--watch \"" + data.TrimEnd('\\') + "\"") { UseShellExecute = false });
     }
     void Aim(Profile p, List<string> bad) {
         if (p.Gpu > 0) { if (clock == null) clock = new ClockController(maxClock); } else if (clock != null || Gpu.Limited) { clock = null; applied = 0; if (!Gpu.FreeClock()) bad.Add("GPU clock not freed"); }
@@ -126,7 +125,8 @@ public class Engine {
             try {
                 // Slow reads stay outside the lock so closing never waits for them
                 bool slow = tick % 3 == 0; if (slow) { cpuW = Wmi.CpuWatts(); ghz = Wmi.CpuGhz(); }
-                if (beat != null) beat.Set(); bool busy = Last.GpuW >= 20 || watch.Cut || unlock != null; if (CanControl && (busy || tick % 5 == 0)) board = Board.Temps();
+                if (beat != null) beat.Set(); bool easy = unlock != null && unlock.State == "ready" && Last.CpuW < 20 && Last.GpuW < 20;      // Balanced with nothing to do: look less often
+                bool busy = Last.GpuW >= 20 || watch.Cut || unlock != null && !easy; if (CanControl && (busy || tick % 5 == 0)) board = Board.Temps();
                 lock (hw) {
                     if (closed) return; string say = null;
                     if (tweak != null) {
@@ -141,20 +141,23 @@ public class Engine {
                     if (CanControl) {
                         if (clock != null) { int lim = clock.Step(now.Gpu, temp, mhz, power); if (Math.Abs(lim - applied) >= 15 || !Gpu.Limited) { Gpu.LimitClock(lim); applied = lim; } }
                         if (unlock != null) {
-                            rule = Board.Rule(); Unlocker.Act a = unlock.Step(Math.Min(dt, 5), temp, cpuT, mem, board[0], board[1], Math.Min(f1, f2), rule, mains, (reason & 0x800) != 0 && exactW > 23 && exactW < 27);
+                            rule = easy && tick % 5 != 0 ? 1 : Board.Rule(); Unlocker.Act a = unlock.Step(Math.Min(dt, 5), exactW, temp, cpuT, mem, board[0], board[1], Math.Min(f1, f2), rule, mains, (reason & 0x800) != 0 && exactW > 23 && exactW < 27 && ghz < 3.7);
                             if (unlock.Say != null) say = unlock.Say; bool ok = true;
-                            if (a == Unlocker.Act.RuleOn) ok = Board.SetRule(true); else if (a == Unlocker.Act.Open) ok = Takeover.Run();
+                            if (a == Unlocker.Act.RuleOn) ok = Board.SetRule(true); else if (a == Unlocker.Act.Open) { Guard(); ok = Takeover.Run(); } else if (a == Unlocker.Act.Quiet) { Guard(); ok = Board.SetRule(false); }
+                            else if (a == Unlocker.Act.Calm) { ok = Firmware.Level(now.Level(mains)); Thread.Sleep(1500); ok &= Board.SetRule(false); }
+                            else if (a == Unlocker.Act.Auto) ok = Undo.Run(data) & Firmware.Level(now.Level(mains));
                             if (!ok) say = "The controller did not take the change, trying again";
                             if ((int)unlock.Cpu != cpuSet) { cpuSet = (int)unlock.Cpu; CpuPower.Set(cpuSet); }
-                            // Something else (sleep, Intel XTU) may rewrite the CPU limit
-                            if (tick % 9 == 0 && Math.Abs(CpuPower.Limit() - cpuSet) > 0.2) { CpuPower.Set(cpuSet); say = "CPU limit had changed, set again"; }
                         }
+                        // Something else (sleep, Intel XTU) may rewrite the CPU limit
+                        if (cpuSet > 0 && tick % 9 == 0 && Math.Abs(CpuPower.Limit() - cpuSet) > 0.2) { CpuPower.Set(cpuSet); say = "CPU limit had changed, set again"; }
                     }
                     int level = now.Ac < 0 ? -1 : now.Level(mains);
                     Snapshot s = new Snapshot(); s.CpuW = cpuW; s.CpuGhz = ghz; s.CpuT = cpuT; s.GpuT = temp; s.GpuMhz = mhz; s.GpuW = power; s.GpuLimit = Gpu.PowerLimit(); s.Mem = mem; s.Fan1 = f1; s.Fan2 = f2; s.LimitMhz = applied; s.FansFull = Firmware.FansManual; s.Board = board[0]; s.Board2 = board[1]; s.BoardB = board[2]; s.Reason = reason;
                     s.Mains = mains; s.Level = level; if (unlock != null) { s.Unlock = unlock.State; s.CpuGoal = cpuSet; s.CpuWant = now.Cpu; s.Rule = rule; }
-                    // The cut is 25 W, on the Silent level 22 W. On battery the CPU is held low all the time, that is not a cut
-                    int change = watch.Step(exactW, reason, mains && (cpuSet == 0 || cpuSet >= 30), level == 0 ? 20 : 23); if (watch.Started) first = CutLine(s, exactW); if (change != 0) WriteCut(change > 0 ? "cut" : "released"); s.Cut = watch.Cut;
+                    // A real cut: 25 W, the CPU's own "power limit" flag, and a clock of 2.6 to 3.1 GHz. Ordinary light use can also be 25 W, but above 4 GHz.
+                    // On battery the CPU is held low all the time, that is not a cut. Neither is Power Saving, where the laptop may go down to 20 W to stay quiet
+                    int change = watch.Step(exactW, reason, mains && ghz < 3.7 && (cpuSet == 0 || cpuSet > 30), 23, 27); if (watch.Started) first = CutLine(s, exactW); if (change != 0) WriteCut(change > 0 ? "cut" : "released"); s.Cut = watch.Cut;
                     Last = s; if (slow) WriteLog(s, t); if (say != null) Say(say); fails = 0;
                 }
             } catch (Exception e) {
@@ -176,7 +179,7 @@ public class Engine {
     void WriteLog(Snapshot s, double t) {
         if (!Logging || !CanControl) return;
         // The everyday modes are on all day, so they are only logged while something loads the GPU
-        if (s.GpuW >= 25 || s.Cut) lastBusy = t; if (!now.Full && t - lastBusy > 60) { CloseLog(); return; }
+        if (s.GpuW >= 25 || s.Cut || unlock != null && unlock.Active) lastBusy = t; if (!now.Full && t - lastBusy > 60) { CloseLog(); return; }
         CultureInfo c = CultureInfo.InvariantCulture;
         try {
             if (log == null) { string d = Path.Combine(data, "logs"); Directory.CreateDirectory(d); log = new StreamWriter(Path.Combine(d, DateTime.Now.ToString("yyyyMMdd-HHmmss", c) + "-" + now.Name.Replace(' ', '-').ToLowerInvariant() + ".csv")); log.AutoFlush = true; log.WriteLine("time,cpuW,cpuGHz,cpuT,gpuW,gpuMHz,gpuT,memT,fan1,fan2,gpuTargetW,gpuLimitW,gpuLimitMHz,cut,cpuLimit,EST1,EST2,SKTB,reason,rule,unlock,fps"); }

@@ -136,8 +136,8 @@ public static class Board {
         return open;
     }
     // The firmware's thermal rule cuts the CPU to 25 W once the GPU reaches 76 to 78 C or a board sensor 64 C, and holds it until about 10 C less.
-    // It runs only while 0xAB bit 3 is set; the firmware's own manual fan code clears the same bit. While it is off the fans keep their last
-    // speed, so it may only be switched off with the fans on full. A fan mode change or a restart switches it on again.
+    // It runs only while 0xAB bit 3 is set; the firmware's own manual fan code clears the same bit. While it is off the fans keep the speed they
+    // had, so the app has to watch the temperatures (see Unlocker). A fan mode change or a restart switches it on again.
     const byte RuleAt = 0xAB, RuleBit = 8;
     // 1 = on (as the laptop came), 0 = off, -1 = not readable
     public static int Rule() { if (!loaded) return -1; int v = Bytes(RuleAt)[0]; return v < 0 ? -1 : (v & RuleBit) != 0 ? 1 : 0; }

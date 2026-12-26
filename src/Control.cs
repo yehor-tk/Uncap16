@@ -4,40 +4,69 @@ using System;
 namespace A16 {
 // Takes over from the laptop's own thermal rule while that is switched off. Instead of dropping the CPU to 25 W it lowers the CPU limit
 // a watt or so at a time, and it hands back to the laptop's rule when something gets too hot, unreadable or slow.
+// Full Power does that all the time. Balanced does it on demand: the laptop runs itself ("ready") until a busy CPU brings the board close to the cut. Then
+// only the rule goes off and the fans keep the moderate speed they have ("quiet"); if that is not enough, or a cut came first, the fans go to full ("open")
+// until the board has cooled down again.
 public class Unlocker {
-    public enum Act { None, RuleOn, Open }      // Open = reload the firmware's table, which erases a stored cut, and switch the rule off at once (see Takeover)
+    // Open = full fans, a stored cut erased, rule off (see Takeover). Quiet = only the rule off, before it has cut anything.
+    // Calm = from full fans to the speed the laptop picks for this temperature, then the rule off again. Auto = rule and fans back to the laptop
+    public enum Act { None, RuleOn, Open, Quiet, Calm, Auto }
+    // On demand, CPU power averaged over about 10 s: browser, chat and video alone were measured at 25 to 34 W, a build at 55 W. The rule cuts at EST1 60
+    // or at 76 C on the GPU, so the app steps in a little before that
+    public const int JobW = 26, IdleW = 20, EarlyBoard = 58, EarlyGpu = 71, LoudBoard = 67, LoudGpu = 80, LoudCpu = 91, QuietFan = 2500;
     public const int Floor = 32, GpuWarm = 86, GpuStop = 88, CpuWarm = 93, CpuStop = 98, BoardWarm = 70, BoardStop = 76, Board2Stop = 72, MemWarm = 92, MemStop = 98, FanMin = 5000;
-    public int Goal; public double Cpu; public string State = "arming", Say; public int Stops, Resets;
-    double t, bad, blind, slow, cool, calm, wait; int cutRow, again;
-    public Unlocker(int goal) { Goal = goal; Cpu = goal; }
+    public int Goal; public double Cpu; public string State = "arming", Say; public int Stops, Resets; public readonly bool OnDemand;
+    double t, bad, blind, slow, cool, calm, wait, job, idle, loud, soft, full, avg = -1; int cutRow, again, louds; bool back;
+    public Unlocker(int goal, bool onDemand = false) { Goal = goal; Cpu = goal; OnDemand = onDemand; if (onDemand) State = "ready"; }
+    public bool Active { get { return State == "open" || State == "quiet"; } }
     // The slider moved: follow it at once, unless heat is already holding the limit lower
     public void Aim(int goal) { Cpu = Cpu >= Goal ? goal : Math.Min(Cpu, goal); Goal = goal; calm = 0; }
-    Act To(string state, Act a, string say) { State = state; t = bad = blind = slow = cool = calm = wait = 0; cutRow = 0; Say = say; return a; }
+    Act To(string state, Act a, string say) { State = state; t = bad = blind = slow = cool = calm = wait = job = idle = loud = soft = full = 0; cutRow = 0; Say = say; return a; }
     Act Stop(string why) {
         if (++Stops >= 3) return To("given up", Act.RuleOn, "Laptop's own protection is back on for good: " + why + ". Choose the mode again to retry");
         return To("protected", Act.RuleOn, "Laptop's own protection is back on: " + why);
     }
     Act Clear(string why) { if (++Resets > 3) { Stops = 9; return Stop(why); } return To("open", Act.Open, null); }
-    // rule: 1 on, 0 off, -1 unreadable. cut: the CPU sits at 25 W right now
-    public Act Step(double dt, int gpu, long cpu, double mem, int board, int board2, long fan, int rule, bool mains, bool cut) {
-        Say = null; t += dt;
-        if (State == "given up") return rule == 0 ? Act.RuleOn : Act.None;
-        if (!mains) { if (State != "battery") return To("battery", Act.RuleOn, "On battery: the laptop's own limits are back on"); return rule == 0 ? Act.RuleOn : Act.None; }
-        if (State == "battery") return To("arming", Act.None, null);
-        if (cpu <= 0 || board <= 0 || board2 <= 0 || fan < 0 || rule < 0) { blind += dt; return State == "open" && blind >= 5 ? Stop("a sensor stopped answering") : Act.None; }
+    // watts: CPU power now. rule: 1 on, 0 off, -1 unreadable. cut: the CPU sits at 25 W right now.
+    public Act Step(double dt, double watts, int gpu, long cpu, double mem, int board, int board2, long fan, int rule, bool mains, bool cut) {
+        Say = null; t += dt; if (watts >= 0) avg = avg < 0 ? watts : avg + (watts - avg) * Math.Min(1, dt / 10); bool rest = gpu > 0 && gpu < 68 && board > 0 && board < 60 && cpu < 80;
+        if (State == "given up") { if (rule == 0) return Act.RuleOn; cool = rest ? cool + dt : 0; if (OnDemand && !back && cool >= 30) { back = true; return Act.Auto; } return Act.None; }
+        if (!mains) { if (State != "battery") { bool was = Active || !OnDemand; return To("battery", OnDemand ? Act.Auto : Act.RuleOn, was ? "On battery: the laptop's own limits are back on" : null); } return rule == 0 ? Act.RuleOn : Act.None; }
+        if (State == "battery") return To(OnDemand ? "ready" : "arming", Act.None, null);
+        if (cpu <= 0 || board <= 0 || board2 <= 0 || fan < 0 || rule < 0) { blind += dt; return Active && blind >= 5 ? Stop("a sensor stopped answering") : Act.None; }
         blind = 0;
         string hot = gpu >= GpuStop ? "GPU at " + gpu + " °C" : cpu >= CpuStop ? "CPU at " + cpu + " °C" : board >= BoardStop ? "board at " + board + " °C" : board2 >= Board2Stop ? "second board sensor at " + board2 + " °C" : mem >= MemStop ? "GPU memory at " + mem + " °C" : null;
         bad = hot != null ? bad + dt : 0;
         if (State == "protected") {
-            if (rule == 0) return Act.RuleOn; cool = gpu < 68 && board < 60 && cpu < 80 ? cool + dt : 0;
-            return cool >= 30 ? To("open", Act.Open, "Cooled down, the laptop's 25 W rule is off again") : Act.None;
+            if (rule == 0) return Act.RuleOn; cool = rest ? cool + dt : 0; if (cool < 30) return Act.None;
+            if (OnDemand) { Cpu = Goal; return To("ready", Act.Auto, "Cooled down, back to normal"); }
+            return To("open", Act.Open, "Cooled down, the laptop's 25 W rule is off again");
+        }
+        if (State == "ready") {
+            if (rule == 0) return Act.RuleOn; if (hot != null) { job = cutRow = 0; return Act.None; }
+            cutRow = cut ? cutRow + 1 : 0; if (cutRow >= 3) return To("open", Act.Open, "CPU was cut: took over with full fans");
+            job = avg >= JobW ? job + dt : 0;
+            return job >= 3 && !cut && (board >= EarlyBoard || gpu >= EarlyGpu) ? To("quiet", Act.Quiet, "Busy and warm: 25 W rule off, moderate fans") : Act.None;
         }
         if (State == "arming") {
             if (hot != null) return bad >= 3 ? Stop(hot) : Act.None;
             return t < 1 ? Act.None : To("open", Act.Open, "The laptop's 25 W rule is off, A16 Control watches the temperatures");
         }
         if (bad >= 3) return Stop(hot);
-        if (rule == 1) { if (++again > 10) { Stops = 9; return Stop("something keeps switching it on"); } return Act.Open; }      // a cut may be stored again already, so the full way
+        if (rule == 1) { if (++again > 10) { Stops = 9; return Stop("something keeps switching it on"); } return State == "quiet" ? Act.Quiet : Act.Open; }      // a cut may be stored again already, so the full way
+        if (OnDemand) {
+            full = State == "open" ? full + dt : 0;
+            // Below 58 C on the board the rule lets go by itself, so it can come back without cutting
+            idle = avg < IdleW && board < EarlyBoard && gpu < 68 ? idle + dt : 0; if (idle >= 30) { Cpu = Goal; Resets = louds = 0; return To("ready", Act.Auto, "Quiet again, the laptop is in charge"); }
+            if (State == "quiet") {
+                cutRow = cut ? cutRow + 1 : 0; loud = board >= LoudBoard || gpu >= LoudGpu || cpu >= LoudCpu || t > 10 && fan < QuietFan ? loud + dt : 0; if (t >= 300) { t = 60; again = louds = 0; }
+                if (cutRow < 3 && loud < 3) return Act.None; louds++;
+                return To("open", Act.Open, loud >= 3 ? "Getting warm: fans at full speed" : "CPU was still cut: fans at full speed");
+            }
+            // Full fans have cooled it down: moderate speed again, whether the job goes on or not. After every failed try it waits longer, at most 6 minutes.
+            // Up to EST1 58 the laptop's own table does not cut in the moment it needs to pick the fan speed
+            soft = full >= 45 * Math.Min(8, 1 << Math.Min(louds, 3)) && !cut && board <= EarlyBoard && gpu < 68 && cpu < 88 ? soft + dt : 0; if (soft >= 5) return To("quiet", Act.Calm, "Cooler again: fans at moderate speed");
+        }
         slow = t > 15 && fan < FanMin ? slow + dt : 0; if (slow >= 4) return Clear("the fans did not stay at full speed");
         cutRow = cut ? cutRow + 1 : 0; if (cutRow >= 4) return Clear("the CPU was still cut to 25 W");
         if (t >= 300) { t = 60; Resets = 0; again = 0; }
@@ -65,9 +94,9 @@ public class CutWatch {
     public bool Cut; int n;
     // Returns 1 when a cut is confirmed, -1 when it is released, otherwise 0. Started is true on the first second of a possible change.
     public bool Started;
-    public int Step(double watts, int reason, bool possible, double from) {
+    public int Step(double watts, int reason, bool possible, double from, double to) {
         Started = false; if (watts < 0 || reason < 0) return 0;
-        bool sign = Cut ? watts > 29 : possible && (reason & 0x800) != 0 && watts > from && watts < 27;
+        bool sign = Cut ? watts > 29 : possible && (reason & 0x800) != 0 && watts > from && watts < to;
         if (!sign) { n = 0; return 0; }
         if (++n == 1) { Started = true; return 0; }
         if (n < 3) return 0;
