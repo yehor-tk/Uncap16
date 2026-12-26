@@ -67,31 +67,51 @@ class Glass : Form {
     [DllImport("user32.dll")] static extern bool SetWindowPos(IntPtr w, IntPtr after, int x, int y, int cx, int cy, uint f);
     protected override CreateParams CreateParams { get { CreateParams c = base.CreateParams; c.ExStyle |= 0x80000 | 0x20 | 0x80 | 0x8000000 | 8; return c; } }
     protected override bool ShowWithoutActivation { get { return true; } }
-    public Glass(double opacity) { FormBorderStyle = FormBorderStyle.None; ShowInTaskbar = false; StartPosition = FormStartPosition.Manual; BackColor = Color.FromArgb(16, 17, 19); Opacity = opacity; DoubleBuffered = true; AutoScaleMode = AutoScaleMode.None; }
+    public Glass(double opacity) { FormBorderStyle = FormBorderStyle.None; ShowInTaskbar = false; StartPosition = FormStartPosition.Manual; BackColor = Look.Glass; Opacity = opacity; DoubleBuffered = true; AutoScaleMode = AutoScaleMode.None; }
+    protected override void OnHandleCreated(EventArgs e) { base.OnHandleCreated(e); Look.Corners(Handle); }
     protected void Place(int x, int y, int w, int h) { SetWindowPos(Handle, new IntPtr(-1), x, y, w, h, 0x10); }
 }
+// Every value has its own fixed place, so nothing jumps when a number gets shorter or longer
 class Overlay : Glass {
-    readonly List<KeyValuePair<string, Color>> parts = new List<KeyValuePair<string, Color>>(); readonly Font font = Look.Font(10f, true); const TextFormatFlags F = TextFormatFlags.NoPadding | TextFormatFlags.SingleLine;
-    public Overlay() : base(0.8) { }
-    void Add(string t, Color c) { parts.Add(new KeyValuePair<string, Color>(t, c)); }
+    class Part { public string Name, A, B; public Color Ca, Cb; public int W; }
+    readonly List<Part> parts = new List<Part>(); string right = "";
+    public Overlay() : base(0.88) { }
+    void Add(string name, string a, Color ca, string b, Color cb, int w) { Part p = new Part(); p.Name = name; p.A = a; p.Ca = ca; p.B = b; p.Cb = cb; p.W = w; parts.Add(p); }
     public void Update(Snapshot s, string mode, double fps) {
-        parts.Clear(); if (fps > 0) Add(fps.ToString("0") + " FPS", Look.Text);
-        if (s.Cut) Add("CPU CUT TO " + s.CpuW.ToString("0") + " W", Look.Red); else Add("CPU " + s.CpuW.ToString("0") + " W  " + s.CpuT + "°", Look.Tone(s.CpuT, Unlocker.CpuWarm, Unlocker.CpuStop, Look.Text));
-        Add("GPU " + s.GpuW.ToString("0") + " W  " + s.GpuT + "°", Look.Tone(s.GpuT, Unlocker.GpuWarm, Unlocker.GpuStop, Look.Text)); if (s.Mem > 0) Add("MEM " + s.Mem.ToString("0") + "°", Look.Tone(s.Mem, Unlocker.MemWarm, Unlocker.MemStop, Look.Dim));
-        Add(mode + (s.Unlock == "open" && s.CpuGoal < s.CpuWant ? ", CPU limit " + s.CpuGoal + " W" : ""), Look.Dim);
-        int w = Look.Px(12); foreach (KeyValuePair<string, Color> p in parts) w += TextRenderer.MeasureText(p.Key, font, Size.Empty, F).Width + Look.Px(16);
-        Rectangle r = Fps.Front().Bounds; Place(r.X + Look.Px(12), r.Y + Look.Px(12), w - Look.Px(4), Look.Px(28)); Invalidate();
+        parts.Clear(); if (fps > 0) Add("FPS", fps.ToString("0"), Look.GlassText, "", Look.GlassText, 64);
+        Add("CPU", s.CpuW < 0 ? "--" : (s.Cut ? "CUT " : "") + s.CpuW.ToString("0") + " W", s.Cut ? Look.GlassCrit : Look.GlassText, s.CpuT < 0 ? "" : s.CpuT + "°", Look.GlassTone(s.CpuT, Unlocker.CpuWarm, Unlocker.CpuStop), 138);
+        Add("GPU", s.GpuW.ToString("0") + " W", Look.GlassText, s.GpuT + "°", Look.GlassTone(s.GpuT, Unlocker.GpuWarm, Unlocker.GpuStop), 112); if (s.Mem > 0) Add("Memory", s.Mem.ToString("0") + "°", Look.GlassTone(s.Mem, Unlocker.MemWarm, Unlocker.MemStop), "", Look.GlassText, 92);
+        right = s.Unlock == "open" && s.CpuGoal < s.CpuWant ? "CPU held at " + s.CpuGoal + " W" : mode;
+        int w = Look.Px(28 + 122); foreach (Part p in parts) w += Look.Px(p.W + 16); Rectangle r = Fps.Front().Bounds; Place(r.X + Look.Px(12), r.Y + Look.Px(12), w, Look.Px(36)); Invalidate();
     }
-    protected override void OnPaint(PaintEventArgs e) { int x = Look.Px(12); foreach (KeyValuePair<string, Color> p in parts) { TextRenderer.DrawText(e.Graphics, p.Key, font, new Point(x, Look.Px(5)), p.Value, F); x += TextRenderer.MeasureText(p.Key, font, Size.Empty, F).Width + Look.Px(16); } }
-}
-// "Turbo" in the lower middle of the screen for two seconds, for switches made without the window
-class Toast : Glass {
-    string big = "", small = ""; readonly System.Windows.Forms.Timer t = new System.Windows.Forms.Timer();
-    public Toast() : base(0.92) { t.Interval = 2000; t.Tick += delegate { t.Stop(); Hide(); }; }
-    public void Say(string a, string b) { big = a; small = b; Rectangle r = Fps.Front().Bounds; int w = Look.Px(300), h = Look.Px(76); if (!Visible) Show(); Place(r.X + (r.Width - w) / 2, r.Bottom - h - Look.Px(120), w, h); Invalidate(); t.Stop(); t.Start(); }
     protected override void OnPaint(PaintEventArgs e) {
-        TextFormatFlags f = TextFormatFlags.HorizontalCenter | TextFormatFlags.SingleLine | TextFormatFlags.EndEllipsis;
-        using (Font a = Look.Font(16f, true)) using (Font b = Look.Font(9.5f, false)) { TextRenderer.DrawText(e.Graphics, big, a, new Rectangle(0, Look.Px(9), Width, Look.Px(34)), Look.Text, f); TextRenderer.DrawText(e.Graphics, small, b, new Rectangle(0, Look.Px(45), Width, Look.Px(22)), Look.Dim, f); }
+        Graphics g = e.Graphics; int x = Look.Px(14), h = Height;
+        foreach (Part p in parts) {
+            int at = x; if (p.Name == "FPS") { Look.Write(g, p.A, new Rectangle(at, 0, Look.Px(40), h), 18, true, p.Ca, Look.Left); at += Look.Wide(p.A, 18, true) + Look.Px(5); Look.Write(g, p.Name, new Rectangle(at, Look.Px(2), Look.Px(30), h), 12, false, Look.GlassDim, Look.Left); }
+            else {
+                Look.Write(g, p.Name, new Rectangle(at, 0, Look.Px(60), h), 14, false, Look.GlassDim, Look.Left); at += Look.Wide(p.Name, 14, false) + Look.Px(8); Look.Write(g, p.A, new Rectangle(at, 0, Look.Px(90), h), 14, true, p.Ca, Look.Left);
+                at += Look.Wide(p.A, 14, true) + Look.Px(8); if (p.B != "") Look.Write(g, p.B, new Rectangle(at, 0, Look.Px(40), h), 14, true, p.Cb, Look.Left);
+            }
+            x += Look.Px(p.W + 16);
+        }
+        Look.Write(g, right, new Rectangle(x, 0, Width - Look.Px(14) - x, h), 14, false, Look.GlassDim, Look.Right);
+    }
+}
+// For switches made without the window, two seconds in the lower middle of the screen: all three modes with the new one marked, or a short text
+class Toast : Glass {
+    string[] big = { "" }, small = { "" }; int pick = -1; readonly System.Windows.Forms.Timer t = new System.Windows.Forms.Timer();
+    public Toast() : base(0.94) { t.Interval = 2000; t.Tick += delegate { t.Stop(); Hide(); }; }
+    public void Say(string a, string b) { Put(new string[] { a }, new string[] { b }, -1, 300); }
+    public void Modes(string[] names, string[] subs, int now) { Put(names, subs, now, 420); }
+    void Put(string[] a, string[] b, int now, int wide) {
+        big = a; small = b; pick = now; Rectangle r = Fps.Front().Bounds; int w = Look.Px(wide), h = Look.Px(72); if (!Visible) Show(); Place(r.X + (r.Width - w) / 2, r.Bottom - h - Look.Px(120), w, h); Invalidate(); t.Stop(); t.Start();
+    }
+    protected override void OnPaint(PaintEventArgs e) {
+        int m = Look.Px(6), gap = Look.Px(2), w = (Width - 2 * m - gap * (big.Length - 1)) / big.Length;
+        for (int i = 0; i < big.Length; i++) {
+            Rectangle r = new Rectangle(m + i * (w + gap), m, w, Height - 2 * m); bool on = i == pick, one = big.Length == 1; if (on) Look.Fill(e.Graphics, r, 8, Look.GlassText); int top = small[i] == "" ? (r.Height - Look.Px(21)) / 2 : (r.Height - Look.Px(38)) / 2;
+            Look.Write(e.Graphics, big[i], new Rectangle(r.X, r.Y + top, r.Width, Look.Px(21)), 15, true, on ? Look.Glass : one ? Look.GlassText : Look.GlassDim, Look.Middle); Look.Write(e.Graphics, small[i], new Rectangle(r.X, r.Y + top + Look.Px(21), r.Width, Look.Px(17)), 12, false, on ? Look.Glass : Look.GlassDim, Look.Middle);
+        }
     }
 }
 

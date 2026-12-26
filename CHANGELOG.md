@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.4.0 (2026-12-26)
+- New window: every limit is a handle on the bar that shows the reading. The charge limit is one handle too, 100 % means no limit.
+- Chart in watts or °C, with the values under the mouse. GPU clock in steps of 25 MHz.
+- Start with Windows, 60 Hz on battery, keys, logs and Exit moved to a Settings page.
+- One status line says what the app is doing and why. Problems stay there until a mode is chosen.
+- Fn+F7 shows all three modes. The overlay keeps its numbers in fixed places.
+- The tray icon shows the mode and turns red when the CPU is cut. The menu shows power and temperatures.
+- Dark or light, like Windows.
+
 ## 1.3.1 (2026-12-26)
 - The Fn key alone no longer does anything. 1.3.0 had bound it by mistake.
 - GiMATE key opens the window, Fn+F7 changes the mode, Fn+GiMATE switches the overlay.

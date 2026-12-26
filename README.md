@@ -24,6 +24,12 @@ Full Power needs the charger. On battery it becomes Balanced. Each power source 
 
 They work on the laptop's own keyboard only. Fn + F9 stays the touchpad switch.
 
+## Window
+
+Each bar shows a reading and its limit together: the colored part is what is used now, the handle is the most that may be used. In Power Saving and Balanced a thin mark shows the limit of the mode. The battery handle sets where charging stops; all the way up means no limit.
+
+Amber means too warm, red means the laptop has cut the CPU. The tray icon points to the mode and turns red during a cut. Colors follow the dark or light setting of Windows.
+
 ## Requirements
 
 - Windows 11 and the NVIDIA driver
@@ -35,11 +41,11 @@ No GIGABYTE software is needed.
 
 ```
 build.cmd       builds A16Control.exe with the compiler that comes with Windows
-test.cmd        runs the simulator and the key test, changes nothing on the laptop
+test.cmd        runs the simulator, the key test and the window test, changes nothing on the laptop
 install.ps1     replaces the copy in C:\Program Files\A16 Control and restarts it (one admin prompt)
 ```
 
-`install.ps1` updates an existing installation. For the first one, start `A16Control.exe` as administrator and tick **Start with Windows**.
+`install.ps1` updates an existing installation. For the first one, start `A16Control.exe` as administrator and turn on **Start with Windows** in Settings.
 
 The previous version is kept as `A16Control.previous.exe`. Settings and logs are in `C:\ProgramData\A16 Control`.
 
@@ -47,14 +53,16 @@ The previous version is kept as `A16Control.previous.exe`. Settings and logs are
 
 | File | Content |
 |---|---|
-| `src/App.cs` | window, tray icon, settings |
+| `src/App.cs` | window with its settings page, program start |
+| `src/Look.cs` | colors, fonts and the controls of the window |
+| `src/Tray.cs` | tray icon and its menu |
 | `src/Engine.cs` | the modes, the main loop, and putting everything back |
 | `src/Control.cs` | when the 25 W rule goes off and on again |
 | `src/Hardware.cs` | firmware, CPU limit, NVIDIA driver, battery |
 | `src/Keys.cs` | the laptop's special keys |
 | `src/Overlay.cs` | overlay, mode message, screen refresh rate |
 | `src/Autostart.cs` | start with Windows |
-| `tests/` | simulator of the laptop's cooling tables, key test |
+| `tests/` | simulator of the laptop's cooling tables, key test, window test |
 | `docs/25w-rule.md` | what causes the 25 W cut and how the app avoids it |
 | `docs/keys.md` | what each special key sends |
 
