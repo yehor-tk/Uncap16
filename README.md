@@ -80,8 +80,6 @@ The laptop remembers "off" over a restart. Exit turns the dGPU on again; if the 
 | Fn + F7 | next mode |
 | Fn + GiMATE | overlay on or off |
 
-They work on the laptop's own keyboard only. Fn + F9 stays the touchpad switch.
-
 ## Window
 
 Each bar shows a reading and its limit together: the colored part is what is used now, the handle is the most that may be used. In Power Saving and Balanced a thin mark shows the limit of the mode. The battery handle sets where charging stops; all the way up means no limit.
