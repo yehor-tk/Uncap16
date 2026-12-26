@@ -145,6 +145,10 @@ public static class Panel {
     public static bool OnNvidia(string only = null) {
         for (uint i = 0; i < 16; i++) { Dev a = new Dev(); a.Size = (uint)Marshal.SizeOf(typeof(Dev)); if (!EnumDisplayDevicesW(null, i, ref a, 0)) break; if ((a.State & 1) != 0 && (only == null || a.Name == only) && Nvidia(a)) return true; } return false;
     }
+    // Whether a screen would be left without NVIDIA
+    public static bool OnIntel() {
+        for (uint i = 0; i < 16; i++) { Dev a = new Dev(); a.Size = (uint)Marshal.SizeOf(typeof(Dev)); if (!EnumDisplayDevicesW(null, i, ref a, 0)) break; if ((a.State & 1) != 0 && a.Id.ToUpperInvariant().Contains("VEN_8086")) return true; } return false;
+    }
     // The GPU the laptop's own screen hangs on: 1 = NVIDIA, 0 = Intel, -1 = the screen is off
     public static int Wired() { string d = Find(); return d == null ? -1 : OnNvidia(d) ? 1 : 0; }
     public static int Rate() { string d = Find(); Mode m = New(); return d != null && EnumDisplaySettingsW(d, -1, ref m) ? (int)m.Hz : -1; }

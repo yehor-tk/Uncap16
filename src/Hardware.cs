@@ -253,7 +253,7 @@ public static class GpuMemory {
 }
 
 // Turns the NVIDIA GPU off and on, in the order of GiMATE's service: driver libraries closed, NVIDIA's own service stopped, the BIOS command, then Windows looks for devices.
-// Both take some seconds. The caller makes sure that no screen runs on the GPU.
+// Both take some seconds. The caller makes sure that a screen on the Intel GPU is left.
 public static class GpuPower {
     const string Service = "NVDisplay.ContainerLocalSystem";
     [DllImport("cfgmgr32.dll", CharSet = CharSet.Unicode)] static extern int CM_Get_Device_ID_List_SizeW(out uint n, string filter, uint flags);

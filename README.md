@@ -58,17 +58,19 @@ Full Power needs the charger. On battery it becomes Balanced. Each power source 
 
 ## GPU
 
-In Settings:
+In Settings. iGPU is the Intel graphics inside the CPU, dGPU the NVIDIA card:
 
 | GPU mode | What it does |
 |---|---|
-| Hybrid | Intel shows the picture, NVIDIA works when needed |
-| Intel only | NVIDIA has no power. Takes a few seconds. The HDMI port does not work |
-| NVIDIA only | the laptop screen runs on NVIDIA directly. Changes at the next restart, also on the way back |
+| Hybrid | The iGPU shows the picture, the dGPU works when needed |
+| iGPU only | The dGPU has no power. Takes a few seconds. A screen on the HDMI port goes dark |
+| dGPU only | the laptop screen runs on the dGPU directly. Changes at the next restart, also on the way back |
 
-**Intel only on battery** belongs to Hybrid: it turns NVIDIA off while unplugged and on again with the charger. NVIDIA is never turned off while a screen runs on it. On battery the app also waits until no full-screen game is in front and the GPU has been below 20 W for 10 seconds.
+**iGPU only on battery** belongs to Hybrid: it turns the dGPU off while unplugged and on again with the charger. It waits until no external screen is connected to the dGPU, no full-screen game is in front, and the GPU has been below 20 W for 10 seconds.
 
-The laptop remembers "off" over a restart. Exit turns NVIDIA on again; if the app ever crashed while it was off, start the app and choose Hybrid.
+The dGPU is never turned off while it drives the only screen that is on.
+
+The laptop remembers "off" over a restart. Exit turns the dGPU on again; if the app ever crashed while it was off, start the app and choose Hybrid.
 
 ## Keys
 
@@ -123,7 +125,7 @@ The previous version is kept as `A16Control.previous.exe`. Settings and logs are
 
 ## Not tested yet
 
-- Switching the GPU modes on the real laptop
+- "iGPU only on battery" and "dGPU only"
 - Unplugging and running on battery
 - Sleep and resume
 - The overlay in games with BattlEye

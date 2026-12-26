@@ -101,18 +101,18 @@ public class Engine {
     public void SetGpu(Gpus g, bool battery) { lock (hw) { gpus = g; gpuBattery = battery; gpuTold = true; plan.Reset(); } }
     // Once per second, under the lock. The switching itself runs beside the loop, which goes on watching the CPU and the board meanwhile
     string GpuStep(double dt, bool mains, double watts) {
-        // Nothing before the window has passed on the saved choice, otherwise a stored "NVIDIA only" would be undone at every start
+        // Nothing before the window has passed on the saved choice, otherwise a stored "dGPU only" would be undone at every start
         if (!gpuTold || !CanControl || mux < 0 || gpuBusy || gpuHold || closed) return null; bool present = GpuPower.Present(), nvidia = gpus == Gpus.Nvidia;
-        // First the power, then the setting for the next start: never "NVIDIA only" with a GPU that stays off
+        // First the power, then the setting for the next start: never "dGPU only" with a GPU that stays off
         bool stored = nvidia && mux != 1 && present && GpuPower.Stored;
         if (nvidia != (mux == 1) && !stored && (!nvidia || present && !Gpu.Off)) {
             if (Firmware.SetMux(nvidia)) mux = nvidia ? 1 : 0; else { mux = Firmware.Mux(); gpus = mux == 1 ? Gpus.Nvidia : Gpus.Both; return "Problem with the GPU mode: the laptop did not take it"; }
         }
-        int a = plan.Step(dt, gpus == Gpus.Intel, gpuBattery, mains, !nvidia && mux != 1 && !wired, present, Panel.OnNvidia(), Fps.FullScreen(), watts);
+        int a = plan.Step(dt, gpus == Gpus.Intel, gpuBattery, mains, !nvidia && mux != 1 && !wired, present, Panel.OnNvidia(), !Panel.OnIntel(), Fps.FullScreen(), watts);
         if (a == 0 && present && Gpu.Off && plan.Wait == "" && plan.Rested) a = 1;      // it came back by itself, take the driver back
-        gpuNote = stored ? "Restart once, then NVIDIA only can be set" : nvidia && mux == 1 && !wired ? "NVIDIA only after a restart" : !nvidia && wired ? "Changes after a restart" : plan.Wait != "" ? plan.Wait : !present ? "NVIDIA is off" : ""; if (a != 0) Run(a); return null;
+        gpuNote = stored ? "Restart once, then dGPU only can be set" : nvidia && mux == 1 && !wired ? "dGPU only after a restart" : !nvidia && wired ? "Changes after a restart" : plan.Wait != "" ? plan.Wait : !present ? "The dGPU is off" : ""; if (a != 0) Run(a); return null;
     }
-    void Run(int a) { gpuBusy = true; gpuNote = a > 0 ? "Turning NVIDIA on..." : "Turning NVIDIA off..."; Thread w = new Thread(delegate() { SwitchGpu(a > 0); }); w.IsBackground = true; w.Start(); }
+    void Run(int a) { gpuBusy = true; gpuNote = a > 0 ? "Turning the dGPU on..." : "Turning the dGPU off..."; Thread w = new Thread(delegate() { SwitchGpu(a > 0); }); w.IsBackground = true; w.Start(); }
     void SwitchGpu(bool on) {
         bool ok = false; string why = "";
         try {
@@ -123,7 +123,7 @@ public class Engine {
             // On again, or it never went off: take the driver back, and in Full Power the GPU limits too
             for (int i = 0; i < 15 && Gpu.Off; i++) { try { if (!GpuPower.Present()) break; lock (hw) { if (closed) break; OpenGpu(); if (now.Full && want == null && tweak == null) tweak = now; } } catch { Thread.Sleep(1000); } }
             lock (hw) { plan.Done(ok); gpuBusy = false; }
-            if (!ok && !closed && !gpuHold) Say((on ? "The NVIDIA GPU did not come back" : "The NVIDIA GPU stays on, a program may still use it") + why);
+            if (!ok && !closed && !gpuHold) Say((on ? "The dGPU did not come back" : "The dGPU stays on, a program may still use it") + why);
         }
     }
     // Before exit: without the app nothing would switch the GPU on again. Not when Windows shuts down, the choice stays for the next start then

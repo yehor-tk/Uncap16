@@ -79,15 +79,15 @@ class T {
         s = Job("sensor lost in a job", 200, delegate(int t, Sim x) { if (t > 100) x.est = -50; if (t == 120) Check("rule is on without sensors", x.rule); }, true, null, out u);
         s = Job("very bad cooling, Balanced", 900, delegate(int t, Sim x) { x.cool = 1.9; x.gW = 45; }, true, null, out u); Check("cooling fails completely: the laptop's own rule is in charge", s.rule);
         // GPU modes: when the NVIDIA GPU goes off and on
-        bool there = true, screen = false, game = false, mains = true, intel = false, dc = true, free = true, works = true; double gw = 8; int ons = 0, offs = 0, first = -1; GpuPlan p = new GpuPlan();
-        Action<int> go = delegate(int span) { first = -1; for (int i = 1; i <= span; i++) { int a = p.Step(1, intel, dc, mains, free, there, screen, game, gw); if (a == 0) continue; if (a > 0) ons++; else offs++; if (first < 0) first = i; if (works) there = a > 0; p.Done(works); } };
+        bool there = true, screen = false, dark = false, game = false, mains = true, intel = false, dc = true, free = true, works = true; double gw = 8; int ons = 0, offs = 0, first = -1; GpuPlan p = new GpuPlan();
+        Action<int> go = delegate(int span) { first = -1; for (int i = 1; i <= span; i++) { int a = p.Step(1, intel, dc, mains, free, there, screen, dark, game, gw); if (a == 0) continue; if (a > 0) ons++; else offs++; if (first < 0) first = i; if (works) there = a > 0; p.Done(works); } };
         go(60); Check("GPU: hybrid on the charger stays on", there && offs == 0);
         mains = false; go(5); Check("GPU: unplugged for 5 s changes nothing", there); go(60); Check("GPU: goes off on battery", !there && offs == 1); mains = true; go(5); Check("GPU: back as soon as plugged in", there && ons == 1);
         mains = false; go(8); mains = true; go(30); Check("GPU: a loose plug does not switch it", there && offs == 1);
-        mains = false; game = true; go(300); Check("GPU: stays on during a game on battery", there); game = false; gw = 45; go(300); Check("GPU: stays on while something loads it", there && p.Wait == "Waiting until NVIDIA is idle"); gw = 8; go(20); Check("GPU: off after the game", !there); mains = true; go(30);
-        screen = true; mains = false; go(100); Check("GPU: never off with a screen on it", there); intel = true; go(100); Check("GPU: not by choice either", there && offs == 2); screen = false; go(1); Check("GPU: off once the screen is unplugged", !there);
+        mains = false; game = true; go(300); Check("GPU: stays on during a game on battery", there); game = false; gw = 45; go(300); Check("GPU: stays on while something loads it", there && p.Wait == "Waiting until the dGPU is idle"); gw = 8; go(20); Check("GPU: off after the game", !there); mains = true; go(30);
+        screen = true; mains = false; go(100); Check("GPU: battery never turns off an external screen", there && offs == 2); intel = dark = true; go(100); Check("GPU: iGPU only waits while no other screen is on", there && offs == 2); dark = false; go(1); Check("GPU: iGPU only takes the external screen along", !there && offs == 3); screen = false;
         there = true; go(11); Check("GPU: 12 s between two switches", there); go(2); Check("GPU: off again when it came back after sleep", !there);
-        free = false; go(30); Check("GPU: NVIDIA only needs it on", there); go(300); Check("GPU: NVIDIA only never turns it off", there); free = true; works = false; offs = 0; go(300); Check("GPU: two failed tries, then it stops", there && offs == 2 && p.Wait == "NVIDIA could not be turned off");
+        free = false; go(30); Check("GPU: dGPU only needs it on", there); go(300); Check("GPU: dGPU only never turns it off", there); free = true; works = false; offs = 0; go(300); Check("GPU: two failed tries, then it stops", there && offs == 2 && p.Wait == "The dGPU could not be turned off");
         works = true; p.Reset(); go(20); Check("GPU: a new choice tries again", !there); intel = false; dc = false; mains = false; go(30); Check("GPU: hybrid without the battery switch is on", there);
         Console.WriteLine("failures " + bad); return bad;
     }

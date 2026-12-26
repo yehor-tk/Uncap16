@@ -1,9 +1,12 @@
 # Changelog
 
+## 1.5.1 (2026-12-26)
+- "iGPU only" turns the dGPU off even with an external screen connected; that screen goes dark. "iGPU only on battery" still waits for it.
+
 ## 1.5.0 (2026-12-26)
-- GPU modes in Settings: Hybrid, Intel only (NVIDIA without power) and NVIDIA only (after a restart).
-- "Intel only on battery" turns NVIDIA off while unplugged and back on with the charger. It waits while a game or an external screen uses it.
-- Exit turns the NVIDIA GPU on again.
+- GPU modes in Settings: Hybrid, iGPU only (dGPU without power) and dGPU only (after a restart).
+- "iGPU only on battery" turns the dGPU off while unplugged and back on with the charger. It waits while a game or an external screen uses it.
+- Exit turns the dGPU on again.
 
 ## 1.4.0 (2026-12-26)
 - New window: every limit is a handle on the bar that shows the reading. The charge limit is one handle too, 100 % means no limit.

@@ -1,6 +1,8 @@
 # GPU modes
 
-Read from GiMATE's service (GBT_NbSrv 26.09.07.01) and the ACPI tables of BIOS FB03. Not yet confirmed by switching on the laptop.
+Read from GiMATE's service (GBT_NbSrv 26.09.07.01) and the ACPI tables of BIOS FB03.
+
+Tested on the laptop on 2026-12-26 with 1.5.1: "iGPU only" with an external screen on the HDMI port, and back to Hybrid. Not tested yet: "iGPU only on battery" and "dGPU only".
 
 ## Commands
 
@@ -14,8 +16,8 @@ Set 81 with 3 asks Windows to eject the GPU, and the ACPI method `_EJ0` then cut
 
 ## Rules
 
-- **Never off with a screen on it.** The HDMI port hangs on NVIDIA, and with "NVIDIA only" the laptop screen too.
+- **Never off without another screen.** The HDMI port hangs on NVIDIA, and with "dGPU only" the laptop screen too. "iGPU only" may turn an external screen dark, but only while the laptop screen is on and runs on Intel.
 - **Never "on" for a running GPU.** The ACPI method `_ON` clears the PCI command register, which could crash Windows. GiMATE does not do it either.
-- **Never "NVIDIA only" while "off" is stored.** The laptop would start with a dark screen. Byte 215 cannot be read, so the app keeps the file `gpu-off.txt` in its data folder.
+- **Never "dGPU only" while "off" is stored.** The laptop would start with a dark screen. Byte 215 cannot be read, so the app keeps the file `gpu-off.txt` in its data folder.
 - **12 seconds between two switches**, as in GiMATE.
 - **Close NVML and NVAPI and stop `NVDisplay.ContainerLocalSystem` first**, otherwise Windows may refuse the eject. After "on" the driver needs about 7 seconds.
