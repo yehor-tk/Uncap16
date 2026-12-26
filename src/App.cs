@@ -1,6 +1,6 @@
 // Window, tray icon and settings.
 using System; using System.Collections.Generic; using System.Drawing; using System.Drawing.Drawing2D; using System.IO; using System.Reflection; using System.Runtime.InteropServices; using System.Security.Principal; using System.Threading; using System.Windows.Forms;
-[assembly: AssemblyTitle("A16 Control")] [assembly: AssemblyVersion("1.3.0.0")]
+[assembly: AssemblyTitle("A16 Control")] [assembly: AssemblyVersion("1.3.1.0")]
 
 namespace A16 {
 static class Look {
@@ -88,7 +88,7 @@ class Main : Form {
         c60 = Chk("60 Hz on battery", m + 112, 353, 126); c60.Checked = set.Get("hz60", "") == "True"; c60.Click += delegate { set.Set("hz60", c60.Checked); Refresh60(); }; tips.SetToolTip(c60, "Laptop screen at 60 Hz while unplugged, saves battery. Goes back to your normal refresh rate as soon as you plug in");
         cAuto = Chk("Start with Windows", m + 252, 353, 130); cAuto.Checked = Autostart.On; tips.SetToolTip(cAuto, "Starts in the tray and turns your last mode on at sign-in. Keeps a copy in " + Autostart.Folder);
         cAuto.Click += delegate { try { Autostart.Set(cAuto.Checked); lMsg.Text = cAuto.Checked ? "Starts with Windows" : "Does not start with Windows"; } catch (Exception x) { lMsg.Text = x.Message; } cAuto.Checked = Autostart.On; };
-        Lab("GiMATE key: this window  ·  with Fn: next mode  ·  held down: overlay", m, 378, w, 8f, Look.Dim, left);
+        Lab("GiMATE key: this window  ·  Fn+F7: next mode  ·  Fn+GiMATE: overlay", m, 378, w, 8f, Look.Dim, left);
         lMsg = Lab("", m, 398, w - 96, 8.5f, Look.Dim, left);
         Button bl = But("Logs", m + w - 92, 397, 44, 22), bx = But("Exit", m + w - 44, 397, 44, 22); bl.Font = bx.Font = Look.Font(8f, false); bl.Click += delegate { string l = Path.Combine(dir, "logs"); Directory.CreateDirectory(l); System.Diagnostics.Process.Start("explorer.exe", "\"" + l + "\""); }; bx.Click += delegate { Quit(); }; tips.SetToolTip(bx, "Puts everything back and ends the app. Closing the window only hides it in the tray");
         sChg.Value = set.Int("charge", 80, 60, 100); cChg.Checked = set.Get("chargeOn", "") == "True"; Mark(mode);
@@ -113,8 +113,8 @@ class Main : Form {
         if (!c) { lMsg.Text = "Sensors only: " + eng.Why; return; }
         // Charging: keep what the laptop already uses unless a limit was set here
         if (set.Get("chargeOn", "") == "") { bool on = Firmware.ChargePolicy() == 4; long l = Firmware.ChargeLimit(); cChg.Checked = on; if (l >= 60 && l <= 100) sChg.Value = (int)l; } else if (cChg.Checked) eng.SetCharge(true, sChg.Value);
-        toast = new Toast(); key.Pressed += delegate { if (Visible && WindowState != FormWindowState.Minimized) Hide(); else Reveal(); }; key.Held += delegate { cOver.Checked = !cOver.Checked; ShowOverlay(cOver.Checked, true); }; key.Fn += NextMode;
-        if (!key.Open(Handle)) lMsg.Text = "Another program already uses the GiMATE key";
+        toast = new Toast(); key.Window += delegate { if (Visible && WindowState != FormWindowState.Minimized) Hide(); else Reveal(); }; key.Overlay += delegate { cOver.Checked = !cOver.Checked; ShowOverlay(cOver.Checked, true); }; key.Mode += NextMode;
+        if (!key.Open(Handle)) lMsg.Text = "The laptop's special keys are not available";
         Choose(Remembered(onAc)); Refresh60(); if (cOver.Checked) ShowOverlay(true, false);
     }
     protected override void WndProc(ref Message m) { key.Message(ref m); base.WndProc(ref m); }
