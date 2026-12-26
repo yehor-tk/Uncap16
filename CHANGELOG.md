@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.6.0 (2026-12-26)
+- New name: Uncap16, before A16 Control. Settings, logs and Start with Windows move over, and the two versions refuse to run together.
+- Compatibility report in Settings, for owners of other A16 models. It only reads, contains no serial numbers and is not sent anywhere. Other models are still not controlled.
+
 ## 1.5.1 (2026-12-26)
 - "iGPU only" turns the dGPU off even with an external screen connected; that screen goes dark. "iGPU only on battery" still waits for it.
 

@@ -50,7 +50,7 @@ public class Unlocker {
         }
         if (State == "arming") {
             if (hot != null) return bad >= 3 ? Stop(hot) : Act.None;
-            return t < 1 ? Act.None : To("open", Act.Open, "The laptop's 25 W rule is off, A16 Control watches the temperatures");
+            return t < 1 ? Act.None : To("open", Act.Open, "The laptop's 25 W rule is off, Uncap16 watches the temperatures");
         }
         if (bad >= 3) return Stop(hot);
         if (rule == 1) { if (++again > 10) { Stops = 9; return Stop("something keeps switching it on"); } return State == "quiet" ? Act.Quiet : Act.Open; }      // a cut may be stored again already, so the full way

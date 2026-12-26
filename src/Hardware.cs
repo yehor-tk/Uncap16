@@ -85,6 +85,12 @@ public static class CpuPower {
         // Left low by a guard or app that was killed: go back to the factory value
         if ((old & 0x7FFF) < 60 * 8 || ((old >> 32) & 0x7FFF) < 80 * 8) { old = Factory; Write(old); }
     }
+    // For the compatibility report: the limit the laptop came with, without ever writing. Open() may write, so other laptops must not get there
+    public static ulong Peek(string module) {
+        if (open) return old; if (peek == IntPtr.Zero) { IntPtr p; if (pawnio_open(out p) < 0) throw new IOException(); byte[] b = File.ReadAllBytes(module); if (pawnio_load(p, b, (IntPtr)b.Length) < 0) throw new IOException(); peek = p; }
+        ulong[] o = new ulong[1]; IntPtr n; if (pawnio_execute(peek, "ioctl_read_msr", new ulong[] { 0x610 }, (IntPtr)1, o, (IntPtr)1, out n) < 0) throw new IOException(); return o[0];
+    }
+    static IntPtr peek;
     static ulong Msr(ulong id) { ulong[] o = new ulong[1]; IntPtr n; int r = pawnio_execute(h, "ioctl_read_msr", new ulong[] { id }, (IntPtr)1, o, (IntPtr)1, out n); if (r < 0) throw new Exception("reading the CPU limit failed"); return o[0]; }
     static ulong Read() { return Msr(0x610); }
     // What the CPU itself says is holding it back right now: bit 11 = short-term power limit (PL2), bit 10 = long-term (PL1), bit 1 = heat
@@ -131,6 +137,12 @@ public static class Board {
         }
         return r;
     }
+    // For the compatibility report: reads bytes, also on laptops the app does not control. "loaded" stays false there, so SetRule keeps refusing
+    public static int[] Peek(string module, params byte[] a) {
+        if (!loaded && !peek) { if (pawnio_open(out h) < 0) throw new IOException(); byte[] b = File.ReadAllBytes(module); if (pawnio_load(h, b, (IntPtr)b.Length) < 0) throw new IOException(); peek = true; }
+        return Bytes(a);
+    }
+    static bool peek;
     // Only used if known values (CPU and GPU temperature, charge limit) read the same this way as through the firmware
     public static bool Open(string module) {
         int r = pawnio_open(out h); if (r < 0) return false;
@@ -202,6 +214,12 @@ public static class Gpu {
     public static int Temp() { uint v; int r = nvmlDeviceGetTemperature(dev, 0, out v); if (r != 0) throw new Exception("GPU temperature not readable (code " + r + ")"); return (int)v; }
     public static double Watts() { uint v; return U(nvmlDeviceGetPowerUsage(dev, out v), v) / 1000.0; }
     public static double PowerLimit() { uint v; return U(nvmlDeviceGetEnforcedPowerLimit(dev, out v), v) / 1000.0; }
+    [DllImport(N)] static extern int nvmlDeviceGetPowerManagementDefaultLimit(IntPtr d, out uint mw);
+    [DllImport(N)] static extern int nvmlDeviceGetPowerManagementLimitConstraints(IntPtr d, out uint min, out uint max);
+    [DllImport(N, CharSet = CharSet.Ansi)] static extern int nvmlDeviceGetVbiosVersion(IntPtr d, System.Text.StringBuilder s, uint n);
+    // Default, lowest and highest power limit of this card, or null
+    public static double[] Limits() { uint d, a, b; return nvmlDeviceGetPowerManagementDefaultLimit(dev, out d) != 0 || nvmlDeviceGetPowerManagementLimitConstraints(dev, out a, out b) != 0 ? null : new double[] { d / 1000.0, a / 1000.0, b / 1000.0 }; }
+    public static string Bios() { System.Text.StringBuilder s = new System.Text.StringBuilder(64); return nvmlDeviceGetVbiosVersion(dev, s, 64) == 0 ? s.ToString() : "not readable"; }
     public static int Clock() { uint v; return (int)U(nvmlDeviceGetClockInfo(dev, 0, out v), v); }
     public static int MemClock() { uint v; return (int)U(nvmlDeviceGetClockInfo(dev, 2, out v), v); }
     public static int MaxClock() { uint v; return (int)U(nvmlDeviceGetMaxClockInfo(dev, 0, out v), v); }

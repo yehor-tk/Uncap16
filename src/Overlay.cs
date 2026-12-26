@@ -13,7 +13,7 @@ public static class Fps {
     [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
     [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr w, out uint pid);
     delegate void Record(IntPtr e);
-    const string Name = "A16ControlFps"; static readonly Record cb = Seen; static ulong session, reader = ulong.MaxValue; static bool on; static readonly Dictionary<uint, Queue<long>> frames = new Dictionary<uint, Queue<long>>();
+    const string Name = "Uncap16Fps"; static readonly Record cb = Seen; static ulong session, reader = ulong.MaxValue; static bool on; static readonly Dictionary<uint, Queue<long>> frames = new Dictionary<uint, Queue<long>>();
 
     static IntPtr Props() {
         const int size = 120; IntPtr p = Marshal.AllocHGlobal(size + 256); for (int i = 0; i < size + 256; i++) Marshal.WriteByte(p, i, 0);

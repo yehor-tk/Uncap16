@@ -1,6 +1,6 @@
 // The window with its settings page, and the start of the program.
 using System; using System.Collections.Generic; using System.Drawing; using System.Drawing.Drawing2D; using System.IO; using System.Reflection; using System.Runtime.InteropServices; using System.Security.Principal; using System.Threading; using System.Windows.Forms;
-[assembly: AssemblyTitle("A16 Control")] [assembly: AssemblyVersion("1.5.1.0")]
+[assembly: AssemblyTitle("Uncap16")] [assembly: AssemblyVersion("1.6.0.0")]
 
 namespace A16 {
 class Settings {
@@ -10,12 +10,20 @@ class Settings {
     public int Int(string k, int v, int min, int max) { int r; return int.TryParse(Get(k, ""), out r) && r >= min && r <= max ? r : v; }
     public bool Set(string k, object v) { d[k] = Convert.ToString(v); try { List<string> l = new List<string>(); foreach (KeyValuePair<string, string> p in d) l.Add(p.Key + "=" + p.Value); File.WriteAllLines(file, l.ToArray()); return true; } catch { return false; } }
 }
+// Up to 1.5.1 the app was called A16 Control. Its notes must not get lost: unlocked.txt and gpu-off.txt say what still has to be put back
+static class OldName {
+    public const string Lock = @"Global\A16Control", Folder = "A16 Control", Task = "A16 Control";
+    public static void Adopt(string old, string data) {
+        if (!Directory.Exists(old)) return; if (!Directory.Exists(data)) try { Directory.Move(old, data); return; } catch (IOException) { } catch (UnauthorizedAccessException) { }
+        Directory.CreateDirectory(data); foreach (string f in new string[] { "unlocked.txt", "gpu-off.txt", "settings.ini" }) { string a = Path.Combine(old, f), b = Path.Combine(data, f); if (File.Exists(a) && !File.Exists(b)) File.Move(a, b); }
+    }
+}
 class Main : Form {
     public const int W = 440, H = 604; const int GpuFull = 70, M = 16, In = W - 2 * M;
     readonly Engine eng; readonly Settings set; readonly string dir; readonly Profile[] presets = Profile.Presets(); Profile mode = Profile.Idle(); Snapshot last = new Snapshot(); BatteryInfo bat;
     bool shown; bool can, exiting, told, batteryBusy, gpuOff, onAc = true, once, onceAc, slowed; int ticks, acRow, boost, icon = -2;
     readonly Page home = new Page(), options = new Page(); readonly List<ModeButton> modes = new List<ModeButton>(); readonly Gate sCpu = new Gate(60, 25, 55, 45), sGpu = new Gate(75, 30, GpuFull, GpuFull), sChg = new Gate(100, 60, 100, 100); readonly Chart chart = new Chart();
-    readonly Switch cOver = new Switch(), cAuto = new Switch(), c60 = new Switch(), cGpu = new Switch(); readonly List<ModeButton> gpus = new List<ModeButton>(); readonly PushButton bLess = new PushButton(), bMore = new PushButton(), bOnce = new PushButton(), bSet = new PushButton(), bBack = new PushButton(), bLogs = new PushButton(), bExit = new PushButton();
+    readonly Switch cOver = new Switch(), cAuto = new Switch(), c60 = new Switch(), cGpu = new Switch(); readonly List<ModeButton> gpus = new List<ModeButton>(); readonly PushButton bLess = new PushButton(), bMore = new PushButton(), bOnce = new PushButton(), bSet = new PushButton(), bBack = new PushButton(), bLogs = new PushButton(), bReport = new PushButton(), bExit = new PushButton();
     readonly NotifyIcon tray = new NotifyIcon(); readonly TrayMenu menu = new TrayMenu(); readonly List<ToolStripMenuItem> menuModes = new List<ToolStripMenuItem>(); Icon[] dials = new Icon[0]; readonly System.Windows.Forms.Timer timer = new System.Windows.Forms.Timer(); readonly ToolTip tips = new ToolTip(); Overlay over; Toast toast; readonly LaptopKey key = new LaptopKey();
     // can = the app may change things; picture mode only pretends, the engine keeps its own flag
     // note = shown for a few seconds in place of the state text, stuck = a problem, shown until a mode is chosen, why = the reason for the laptop's own protection
@@ -27,7 +35,7 @@ class Main : Form {
     PushButton But(Page p, PushButton b, string t, double x, double y, double w, double h, string tip, Action click) { b.Text = t; b.Click += delegate { click(); }; if (tip != "") tips.SetToolTip(b, tip); return Put(p, b, x, y, w, h); }
 
     public Main(Engine e, string folder) {
-        eng = e; dir = folder; set = new Settings(Path.Combine(dir, "settings.ini")); Look.Use(!Look.Light("AppsUseLightTheme")); Text = "A16 Control"; FormBorderStyle = FormBorderStyle.FixedSingle; MaximizeBox = false; StartPosition = FormStartPosition.CenterScreen; AutoScaleMode = AutoScaleMode.None; KeyPreview = true;
+        eng = e; dir = folder; set = new Settings(Path.Combine(dir, "settings.ini")); Look.Use(!Look.Light("AppsUseLightTheme")); Text = "Uncap16"; FormBorderStyle = FormBorderStyle.FixedSingle; MaximizeBox = false; StartPosition = FormStartPosition.CenterScreen; AutoScaleMode = AutoScaleMode.None; KeyPreview = true;
         ClientSize = new Size(P(W), P(H)); foreach (Page p in new Page[] { home, options }) { p.SetBounds(0, 0, P(W), P(H)); p.Tips = tips; Controls.Add(p); } options.Visible = false; tips.AutoPopDelay = 15000;
         home.Draw = DrawHome; home.Tip = HomeTip; options.Draw = DrawOptions;
         for (int i = 0; i < 3; i++) { Profile q = presets[i]; ModeButton b = Put(home, new ModeButton(), M + 3 + i * 134.67, 7, 132.67, 48); b.Text = q.Name; b.Click += delegate { Choose(q.Full ? Mine() : q); }; tips.SetToolTip(b, q.Help + "\n\nFn + F7: next mode"); modes.Add(b); }
@@ -56,12 +64,13 @@ class Main : Form {
         Put(options, cGpu, M, 264, In, 58).Text = "iGPU only on battery"; cGpu.Sub = "Turns the dGPU off while unplugged, once it is idle"; cGpu.Checked = set.Get("gpuDc", "") == "True"; cGpu.Click += delegate { set.Set("gpuDc", cGpu.Checked); eng.SetGpu(eng.GpuMode, cGpu.Checked); };
         tips.SetToolTip(cGpu, "The dGPU comes back a few seconds after you plug in. The app never turns it off under a full-screen game\nor while a screen is connected to the HDMI port. Belongs to Hybrid");
         But(options, bLogs, "Open folder", M + In - 96, 461, 96, 32, "", delegate { string l = Path.Combine(dir, "logs"); Directory.CreateDirectory(l); System.Diagnostics.Process.Start("explorer.exe", "\"" + l + "\""); });
+        But(options, bReport, "Report", M + In - 176, 461, 72, 32, "Writes a text file about this laptop: model, BIOS, GPU, limits and a few controller values.\nIt helps to find out whether the app could support other A16 models. It only reads, contains no serial numbers,\nand nothing is sent: you decide whether to share the file", delegate { MakeReport(); });
         But(options, bExit, "Exit", M + In - 48, 522, 48, 32, "", delegate { Quit(); });
 
         // A limit set here before; without one the handle stands at 100 %
         sChg.Value = set.Get("chargeOn", "") == "True" ? set.Int("charge", 80, 60, 100) : 100; boost = set.Int("fullClock", 0, 0, 200);
         foreach (Profile p in presets) { Profile q = p; menuModes.Add(menu.Item(p.Name, delegate { Choose(q.Full ? Mine() : q); })); } menu.Line(); menu.Item("Open window", delegate { Reveal(); }); menu.Item("Exit", delegate { Quit(); });
-        tray.Text = "A16 Control"; tray.ContextMenuStrip = menu; tray.MouseClick += delegate(object o, MouseEventArgs a) { if (a.Button == MouseButtons.Left) { if (Visible) Hide(); else Reveal(); } };
+        tray.Text = "Uncap16"; tray.ContextMenuStrip = menu; tray.MouseClick += delegate(object o, MouseEventArgs a) { if (a.Button == MouseButtons.Left) { if (Visible) Hide(); else Reveal(); } };
         Theme(); Mark(mode); eng.Message += delegate(string s) { Ui(delegate { Hear(s); }); }; Microsoft.Win32.SystemEvents.UserPreferenceChanged += Changed;
         timer.Interval = 1000; timer.Tick += delegate { Tick(); }; timer.Start();
     }
@@ -78,6 +87,13 @@ class Main : Form {
     void TrayIcon() { int i = last.Cut ? 3 : Now() < 0 ? 1 : Now(); if (i == icon) return; icon = i; tray.Icon = dials[i]; }
     int Now() { return Array.FindIndex(presets, delegate(Profile p) { return p.Name == mode.Name; }); }
 
+    void MakeReport() {
+        bReport.Enabled = false; Say("Writing the report"); noteEnd = DateTime.Now.AddMinutes(1);
+        ThreadPool.QueueUserWorkItem(delegate {
+            string file = Path.Combine(dir, Report.Name), bad = ""; try { Report.Save(AppDomain.CurrentDomain.BaseDirectory, file, eng.Alone); } catch (Exception x) { bad = x.Message; }
+            Ui(delegate { bReport.Enabled = true; if (bad != "") { Say("No report: " + bad); return; } Say("Report saved as " + Report.Name); System.Diagnostics.Process.Start("explorer.exe", "/select,\"" + file + "\""); });
+        });
+    }
     void Turn(bool toOptions) { options.Visible = toOptions; home.Visible = !toOptions; (toOptions ? bBack : bSet).Focus(); }
     protected override void OnKeyDown(KeyEventArgs e) { if (e.KeyCode == Keys.Escape && options.Visible) { Turn(false); e.Handled = true; } base.OnKeyDown(e); }
 
@@ -156,7 +172,7 @@ class Main : Form {
     }
     void Draw(Snapshot s) {
         if (s.GpuNote != last.GpuNote) options.Invalidate(); last = s; if (s.GpuOff != gpuOff) { gpuOff = s.GpuOff; Mark(mode); } if (can && eng.CanSwitchGpu && !gpus[(int)eng.GpuMode].Checked) MarkGpu(); chart.Add(s.CpuW, s.GpuT > 0 ? s.GpuW : -1, s.CpuT, s.GpuT > 0 ? s.GpuT : -1, s.Mem); if (note != "" && DateTime.Now > noteEnd) { note = ""; options.Invalidate(); } Bars(); TrayIcon(); home.Invalidate();
-        menu.Values.Set(N(s.CpuW, "0") + " W", N(s.CpuT, "0") + " °C", s.GpuOff ? "off" : s.GpuW.ToString("0") + " W", s.GpuOff ? "" : s.GpuT + " °C"); tray.Text = "A16 Control: " + (s.Cut ? "CPU cut" : mode.Name) + "\nCPU " + N(s.CpuW, "0") + " W, GPU " + (s.GpuOff ? "off" : s.GpuW.ToString("0") + " W, " + s.GpuT + " °C");
+        menu.Values.Set(N(s.CpuW, "0") + " W", N(s.CpuT, "0") + " °C", s.GpuOff ? "off" : s.GpuW.ToString("0") + " W", s.GpuOff ? "" : s.GpuT + " °C"); tray.Text = "Uncap16: " + (s.Cut ? "CPU cut" : mode.Name) + "\nCPU " + N(s.CpuW, "0") + " W, GPU " + (s.GpuOff ? "off" : s.GpuW.ToString("0") + " W, " + s.GpuT + " °C");
     }
     void Bars() {
         bool known = can && mode.Ac >= 0; sCpu.Show(last.CpuW, last.Cut ? Look.CritFill : Look.Cpu, known ? mode.Cpu : -1); sGpu.Show(last.GpuW, Look.Gpu, known && last.GpuLimit > 0 ? last.GpuLimit : -1); sChg.Show(bat == null ? -1 : bat.Percent, Look.Battery, -1);
@@ -220,7 +236,7 @@ class Main : Form {
         string gn = !can ? "" : !eng.CanSwitchGpu && !shown ? "Not available on this laptop" : last.GpuNote; Look.Write(g, "GPU", R(M, 183, 60, 20), 14, true, Look.Text, Look.Left); Look.Write(g, gn, R(M + 60, 184, In - 60, 20), 12, false, Look.Dim, Look.Right); Look.Fill(g, R(M, 208, In, 54), 9, Look.Hover);
         Look.Write(g, "Laptop keys", R(M, 332, 200, 20), 14, true, Look.Text, Look.Left); string[] k = { "GiMATE", "Fn + F7", "Fn + GiMATE" }, t = { "Open or hide this window", "Next mode", "Overlay on or off" };
         for (int i = 0; i < 3; i++) { Rectangle r = new Rectangle(P(M), P(360 + 28 * i), Look.Wide(k[i], 12, false) + P(18), P(24)); Look.Frame(g, r, 5, Look.Line, P(1)); Look.Write(g, k[i], r, 12, false, Look.Text, Look.Middle); Look.Write(g, t[i], R(M + 132, 360 + 28 * i, 270, 24), 13, false, Look.Text, Look.Left); }
-        Look.Write(g, "Logs", R(M, 458, 200, 20), 14, false, Look.Text, Look.Left); Look.Write(g, "Temperatures, power and limits under load", R(M, 479, 300, 17), 12, false, Look.Dim, Look.Left);
+        Look.Write(g, "Logs and compatibility report", R(M, 458, 226, 20), 14, false, Look.Text, Look.Left); Look.Write(g, "What the app measured, and your laptop", R(M, 479, 226, 17), 12, false, Look.Dim, Look.Left);
         Look.Write(g, "Exit", R(M, 511, 200, 20), 14, false, Look.Text, Look.Left); Look.Write(g, "Gives everything back to the laptop and turns the dGPU on. Closing the window only hides it and keeps your mode on.", R(M, 532, 330, 36), 12, false, Look.Dim, TextFormatFlags.NoPadding | TextFormatFlags.WordBreak);
         Version v = Assembly.GetExecutingAssembly().GetName().Version; Look.Write(g, note != "" ? note : "Version " + v.Major + "." + v.Minor + "." + v.Build, R(M, 577, In, 20), 12, false, Look.Dim, Look.Left);
     }
@@ -230,11 +246,11 @@ class Main : Form {
     public void Reveal() { Show(); WindowState = FormWindowState.Normal; Activate(); }
     public void Quit() { exiting = true; Close(); }
     protected override void OnFormClosing(FormClosingEventArgs e) {
-        if (!exiting && e.CloseReason == CloseReason.UserClosing) { e.Cancel = true; Hide(); if (!told) { told = true; tray.ShowBalloonTip(4000, "Still running", "A16 Control keeps your mode on. Use Exit to put everything back.", ToolTipIcon.Info); } return; }
+        if (!exiting && e.CloseReason == CloseReason.UserClosing) { e.Cancel = true; Hide(); if (!told) { told = true; tray.ShowBalloonTip(4000, "Still running", "Uncap16 keeps your mode on. Use Exit to put everything back.", ToolTipIcon.Info); } return; }
         timer.Stop(); Microsoft.Win32.SystemEvents.UserPreferenceChanged -= Changed; if (once) eng.SetCharge(true, sChg.Value); if (slowed) try { Panel.Back(); } catch { } Fps.Stop(); if (over != null) over.Hide();
         // At a shutdown the GPU stays as it is; the app goes on with it at the next start
         bool gpu = true; if (exiting) { Hide(); tray.Visible = false; gpu = eng.GpuBack(); }
-        bool ok = eng.Close(); tray.Visible = false; if (!gpu && e.CloseReason == CloseReason.UserClosing) MessageBox.Show("The dGPU may be off after the next restart. Start A16 Control again to turn it on.", "A16 Control"); if (!ok && e.CloseReason == CloseReason.UserClosing) MessageBox.Show("Some limits could not be removed. A restart clears them.", "A16 Control"); base.OnFormClosing(e);
+        bool ok = eng.Close(); tray.Visible = false; if (!gpu && e.CloseReason == CloseReason.UserClosing) MessageBox.Show("The dGPU may be off after the next restart. Start Uncap16 again to turn it on.", "Uncap16"); if (!ok && e.CloseReason == CloseReason.UserClosing) MessageBox.Show("Some limits could not be removed. A restart clears them.", "Uncap16"); base.OnFormClosing(e);
     }
     // Pictures of the window with made-up numbers, for checking the layout: --shot file [full | balanced | saving | battery | warm | cut | sensors | settings | intel | heat] [light | dark] [scale]. Changes nothing on the laptop
     static void Picture(Control c, string file) { using (Bitmap b = new Bitmap(c.Width, c.Height)) { c.DrawToBitmap(b, new Rectangle(0, 0, c.Width, c.Height)); b.Save(file); } }
@@ -255,29 +271,33 @@ class Main : Form {
 static class Program {
     [STAThread] static int Main(string[] a) {
         Application.EnableVisualStyles(); Application.SetCompatibleTextRenderingDefault(false); using (Graphics g = Graphics.FromHwnd(IntPtr.Zero)) { Look.S = g.DpiX / 96f; Look.S = Math.Min(Look.S, Math.Max(0.8f, (Screen.PrimaryScreen.WorkingArea.Height - SystemInformation.CaptionHeight - 12) / (float)A16.Main.H)); }
-        string dir = AppDomain.CurrentDomain.BaseDirectory, data = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "A16 Control"); bool quiet = a.Length > 0 && a[0] == "--tray";
+        string dir = AppDomain.CurrentDomain.BaseDirectory, data = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "Uncap16"); bool quiet = a.Length > 0 && a[0] == "--tray";
         if (a.Length > 1 && a[0] == "--autostart") { try { Autostart.Set(a[1] == "on"); return 0; } catch { return 1; } }
         if (a.Length > 1 && a[0] == "--watch") { try { return Undo.Watch(dir, a[1]); } catch { return 1; } }
-        bool shot = a.Length > 1 && a[0] == "--shot"; if (shot && a.Length > 4) Look.S = float.Parse(a[4], System.Globalization.CultureInfo.InvariantCulture); Mutex one = null, old = null; EventWaitHandle show = null;
+        // Also works where the window does not start, for example without an NVIDIA driver
+        if (a.Length > 1 && a[0] == "--report") { try { try { if (GpuPower.Present()) Gpu.Open(); else Gpu.Off = true; } catch { Gpu.Off = true; } Report.Save(dir, a[1], delegate(Action read) { read(); }); return 0; } catch { return 1; } }
+        bool shot = a.Length > 1 && a[0] == "--shot"; if (shot && a.Length > 4) Look.S = float.Parse(a[4], System.Globalization.CultureInfo.InvariantCulture); Mutex one = null, old = null, before = null; EventWaitHandle show = null;
         if (!shot) {
+            bool mine; one = new Mutex(true, @"Global\Uncap16", out mine); show = new EventWaitHandle(false, EventResetMode.AutoReset, @"Global\Uncap16Show"); if (!mine) { show.Set(); return 0; }
+            before = new Mutex(true, OldName.Lock, out mine); if (!mine) { MessageBox.Show("A16 Control, the old version of this app, is still running. Right-click it in the tray, choose Exit, wait 20 seconds, then start this again.", "Uncap16"); return 1; }
+            old = new Mutex(true, @"Global\GpuTempGuard", out mine); if (!mine) { MessageBox.Show("The old guard is still running. Close its window first, then start this again.", "Uncap16"); return 1; }
+            OldName.Adopt(Path.Combine(Path.GetDirectoryName(data), OldName.Folder), data);
             Directory.CreateDirectory(data); string oldSet = Path.Combine(dir, "settings.ini"), newSet = Path.Combine(data, "settings.ini"); try { if (File.Exists(oldSet) && !File.Exists(newSet)) File.Copy(oldSet, newSet); } catch { }
-            bool mine; one = new Mutex(true, @"Global\A16Control", out mine); show = new EventWaitHandle(false, EventResetMode.AutoReset, @"Global\A16ControlShow"); if (!mine) { show.Set(); return 0; }
-            old = new Mutex(true, @"Global\GpuTempGuard", out mine); if (!mine) { MessageBox.Show("The old guard is still running. Close its window first, then start this again.", "A16 Control"); return 1; }
         }
         Engine eng = new Engine(dir, data); bool admin = new WindowsPrincipal(WindowsIdentity.GetCurrent()).IsInRole(WindowsBuiltInRole.Administrator), model = Wmi.Model().Contains("GAMING A16 CVH");
-        AppDomain.CurrentDomain.UnhandledException += delegate { eng.Close(); }; AppDomain.CurrentDomain.ProcessExit += delegate { eng.Close(); }; Application.ThreadException += delegate(object o, ThreadExceptionEventArgs e) { eng.Close(); MessageBox.Show("A16 Control stopped and put everything back.\n\n" + e.Exception.Message, "A16 Control"); Application.Exit(); };
+        AppDomain.CurrentDomain.UnhandledException += delegate { eng.Close(); }; AppDomain.CurrentDomain.ProcessExit += delegate { eng.Close(); }; Application.ThreadException += delegate(object o, ThreadExceptionEventArgs e) { eng.Close(); MessageBox.Show("Uncap16 stopped and put everything back.\n\n" + e.Exception.Message, "Uncap16"); Application.Exit(); };
         Main f = new Main(eng, data); eng.Why = !model ? "this is not a GAMING A16 CVH" : "administrator rights are needed";
         try {
             // Right after sign-in the NVIDIA driver may need a moment
             for (int i = 0; ; i++) try { eng.Start(admin && model && !shot); break; } catch { if (!quiet || i >= 12) throw; Thread.Sleep(5000); }
-        } catch (Exception e) { eng.Close(); MessageBox.Show(e.Message, "A16 Control"); return 1; }
+        } catch (Exception e) { eng.Close(); MessageBox.Show(e.Message, "Uncap16"); return 1; }
         IntPtr made = f.Handle;
         if (shot) { f.Show(); DateTime end = DateTime.Now.AddSeconds(4); while (DateTime.Now < end) { Application.DoEvents(); Thread.Sleep(30); } f.Shot(a[1], a.Length > 2 ? a[2] : "full", a.Length > 3 && a[3] == "light"); eng.Close(); return 0; }
         f.Begin(); Microsoft.Win32.SystemEvents.PowerModeChanged += delegate(object o, Microsoft.Win32.PowerModeChangedEventArgs e) { if (e.Mode == Microsoft.Win32.PowerModes.Resume) eng.Reapply(); };
         Thread w = new Thread(delegate() { while (true) { show.WaitOne(); try { f.BeginInvoke((MethodInvoker)delegate { f.Reveal(); }); } catch { return; } } }); w.IsBackground = true; w.Start();
         // Lets the installer (admin rights) close the app the same way as Exit
-        EventWaitHandle leave = new EventWaitHandle(false, EventResetMode.AutoReset, @"Global\A16ControlExit"); Thread x = new Thread(delegate() { leave.WaitOne(); try { f.BeginInvoke((MethodInvoker)delegate { f.Quit(); }); } catch { } }); x.IsBackground = true; x.Start();
-        if (quiet) { ApplicationContext c = new ApplicationContext(); f.FormClosed += delegate { c.ExitThread(); }; Application.Run(c); } else Application.Run(f); eng.Close(); GC.KeepAlive(one); GC.KeepAlive(old); return 0;
+        EventWaitHandle leave = new EventWaitHandle(false, EventResetMode.AutoReset, @"Global\Uncap16Exit"); Thread x = new Thread(delegate() { leave.WaitOne(); try { f.BeginInvoke((MethodInvoker)delegate { f.Quit(); }); } catch { } }); x.IsBackground = true; x.Start();
+        if (quiet) { ApplicationContext c = new ApplicationContext(); f.FormClosed += delegate { c.ExitThread(); }; Application.Run(c); } else Application.Run(f); eng.Close(); GC.KeepAlive(one); GC.KeepAlive(old); GC.KeepAlive(before); return 0;
     }
 }
 }

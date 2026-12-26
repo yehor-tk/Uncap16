@@ -24,7 +24,7 @@ public class Snapshot {
 }
 // Remembers that the laptop's rule is off, so it is always switched on again: by the app, by the next start, or by the second process.
 public static class Undo {
-    public const string Beat = @"Global\A16ControlBeat";
+    public const string Beat = @"Global\Uncap16Beat";
     static string Mark(string data) { return Path.Combine(data, "unlocked.txt"); }
     public static bool Needed(string data) { return File.Exists(Mark(data)); }
     public static void Note(string data) { if (!Needed(data)) File.WriteAllText(Mark(data), Firmware.BoostIsOff() ? "boost was off" : "boost was on"); }
@@ -240,6 +240,8 @@ public class Engine {
     }
     // Safe to call more than once and from any thread
     public bool Close() { stop = true; lock (hw) { if (closed) return true; closed = true; CloseLog(); return RestoreAll(); } }
+    // Runs something while the loop changes nothing, so a report cannot get between the steps of a switch
+    public void Alone(Action a) { lock (hw) a(); }
     public bool SetCharge(bool on, int percent) { lock (hw) return CanControl && Firmware.SetCharge(on, percent); }
 }
 }
