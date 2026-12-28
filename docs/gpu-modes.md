@@ -2,7 +2,7 @@
 
 Read from GiMATE's service (GBT_NbSrv 26.09.07.01) and the ACPI tables of BIOS FB03.
 
-Tested on the laptop on 2026-12-26 with 1.5.1: "iGPU only" with an external screen on the HDMI port, and back to Hybrid. "dGPU only" works too, after the restart it needs (confirmed on 2026-12-28 with 1.6.1). Not tested yet: "iGPU only on battery".
+Tested on the laptop on 2026-12-26 with 1.5.1: "iGPU only" with an external screen on the HDMI port, and back to Hybrid. "dGPU only" works too, after the restart it needs (confirmed on 2026-12-28 with 1.6.1). "iGPU only on battery" with an external screen works with 1.6.2: off when unplugged, on again with the charger (2026-12-28).
 
 ## Commands
 
@@ -16,7 +16,7 @@ Set 81 with 3 asks Windows to eject the GPU, and the ACPI method `_EJ0` then cut
 
 ## Rules
 
-- **Never off without another screen.** The HDMI port hangs on NVIDIA, and with "dGPU only" the laptop screen too. "iGPU only" may turn an external screen dark, but only while the laptop screen is on and runs on Intel.
+- **Never off without another screen.** The HDMI port hangs on NVIDIA, and with "dGPU only" the laptop screen too. "iGPU only" and "iGPU only on battery" may turn an external screen dark, but only while the laptop screen is on and runs on Intel.
 - **Never "on" for a running GPU.** The ACPI method `_ON` clears the PCI command register, which could crash Windows. GiMATE does not do it either.
 - **Never "dGPU only" while "off" is stored.** The laptop would start with a dark screen. Byte 215 cannot be read, so the app keeps the file `gpu-off.txt` in its data folder.
 - **12 seconds between two switches**, as in GiMATE.

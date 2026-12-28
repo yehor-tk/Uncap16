@@ -77,8 +77,8 @@ public class Unlocker {
     }
 }
 
-// When the NVIDIA GPU goes off and on again. "iGPU only" takes an external screen on the HDMI port along, as long as the laptop's own screen is on. The switch for
-// battery works by itself, so it is more careful: it waits for the external screen to be unplugged and until nothing uses the GPU, because a running game would crash.
+// When the NVIDIA GPU goes off and on again. Off takes an external screen on the HDMI port along, as long as the laptop's own screen is on. The switch for
+// battery works by itself, so it also waits until nothing uses the GPU, because a running game would crash.
 public class GpuPlan {
     public const double Gap = 12, IdleW = 20, IdleFor = 10;      // Gap = seconds between two switches, the same as GiMATE keeps
     public string Wait = ""; double idle, since = Gap; int fails; bool was = true;
@@ -86,13 +86,12 @@ public class GpuPlan {
     // The user chose something, so failed tries no longer count
     public void Reset() { fails = 0; idle = 0; }
     public void Done(bool ok) { since = 0; idle = 0; fails = ok ? 0 : fails + 1; }
-    // screen: one runs on NVIDIA. dark: no other screen is on. intel: "iGPU only" chosen. onBattery: the switch for battery. free: neither chosen nor stored as "dGPU only". Returns 1 = switch on, -1 = switch off, 0 = leave it
-    public int Step(double dt, bool intel, bool onBattery, bool mains, bool free, bool present, bool screen, bool dark, bool game, double watts) {
+    // dark: no screen is on that runs without NVIDIA. intel: "iGPU only" chosen. onBattery: the switch for battery. free: neither chosen nor stored as "dGPU only". Returns 1 = switch on, -1 = switch off, 0 = leave it
+    public int Step(double dt, bool intel, bool onBattery, bool mains, bool free, bool present, bool dark, bool game, double watts) {
         Wait = ""; since += dt; if (mains != was) { was = mains; Reset(); } bool off = free && (intel || onBattery && !mains);
         if (off != present) { idle = 0; return 0; }
         if (fails >= 2) { Wait = off ? "The dGPU could not be turned off" : "The dGPU could not be turned on"; return 0; }
         if (off && dark) { idle = 0; Wait = "Turn the laptop screen on first"; return 0; }
-        if (off && !intel && screen) { idle = 0; Wait = "The dGPU is on until the external screen is unplugged"; return 0; }
         if (off && !intel) { idle = !game && watts < IdleW ? idle + dt : 0; if (idle < IdleFor) { Wait = "Waiting until the dGPU is idle"; return 0; } }
         if (since < Gap) { Wait = off ? "Turning the dGPU off..." : "Turning the dGPU on..."; return 0; }
         return off ? -1 : 1;

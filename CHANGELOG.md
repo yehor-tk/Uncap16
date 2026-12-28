@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.6.2 (2026-12-28)
+- "iGPU only on battery" no longer waits for an external screen to be unplugged; that screen goes dark until the charger is back. It still waits for games, and the laptop screen has to be on.
+- Settings warns that HDMI does not work while the dGPU is off.
+- Ready-made download: each release has a zip with the app, built by GitHub from the source.
+
 ## 1.6.1 (2026-12-26)
 - The app asks once to accept the risk before it changes anything. Without a yes it only shows sensors.
 - README: what to check before using the app.

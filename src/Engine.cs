@@ -108,9 +108,9 @@ public class Engine {
         if (nvidia != (mux == 1) && !stored && (!nvidia || present && !Gpu.Off)) {
             if (Firmware.SetMux(nvidia)) mux = nvidia ? 1 : 0; else { mux = Firmware.Mux(); gpus = mux == 1 ? Gpus.Nvidia : Gpus.Both; return "Problem with the GPU mode: the laptop did not take it"; }
         }
-        int a = plan.Step(dt, gpus == Gpus.Intel, gpuBattery, mains, !nvidia && mux != 1 && !wired, present, Panel.OnNvidia(), !Panel.OnIntel(), Fps.FullScreen(), watts);
+        int a = plan.Step(dt, gpus == Gpus.Intel, gpuBattery, mains, !nvidia && mux != 1 && !wired, present, !Panel.OnIntel(), Fps.FullScreen(), watts);
         if (a == 0 && present && Gpu.Off && plan.Wait == "" && plan.Rested) a = 1;      // it came back by itself, take the driver back
-        gpuNote = stored ? "Restart once, then dGPU only can be set" : nvidia && mux == 1 && !wired ? "dGPU only after a restart" : !nvidia && wired ? "Changes after a restart" : plan.Wait != "" ? plan.Wait : !present ? "The dGPU is off" : ""; if (a != 0) Run(a); return null;
+        gpuNote = stored ? "Restart once, then dGPU only can be set" : nvidia && mux == 1 && !wired ? "dGPU only after a restart" : !nvidia && wired ? "Changes after a restart" : plan.Wait != "" ? plan.Wait : !present ? "The dGPU is off, HDMI does not work" : ""; if (a != 0) Run(a); return null;
     }
     void Run(int a) { gpuBusy = true; gpuNote = a > 0 ? "Turning the dGPU on..." : "Turning the dGPU off..."; Thread w = new Thread(delegate() { SwitchGpu(a > 0); }); w.IsBackground = true; w.Start(); }
     void SwitchGpu(bool on) {

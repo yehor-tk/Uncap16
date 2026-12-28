@@ -1,0 +1,29 @@
+# A pushed version tag, for example v1.6.2, builds the app and publishes it as a release.
+name: Release
+on:
+  push:
+    tags: ['v*']
+permissions:
+  contents: write
+jobs:
+  release:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Simulator test
+        shell: cmd
+        run: |
+          %WINDIR%\Microsoft.NET\Framework64\v4.0.30319\csc.exe -nologo -platform:x64 -out:sim.exe tests\sim.cs src\Control.cs || exit /b 1
+          sim.exe
+      - name: Build and pack
+        shell: powershell
+        run: |
+          .\package.ps1
+          if (-not (Test-Path "dist\Uncap16-$($env:GITHUB_REF_NAME.TrimStart('v')).zip")) { throw 'The tag and the version of the app differ' }
+      - name: Publish
+        shell: powershell
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create $env:GITHUB_REF_NAME (Get-Item dist\*.zip).FullName --verify-tag --title "Uncap16 $($env:GITHUB_REF_NAME.TrimStart('v'))" --notes-file dist\notes.md
+          exit $LASTEXITCODE

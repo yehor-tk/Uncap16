@@ -1,3 +1,4 @@
 *.exe
 install.txt
 tests/bin/
+dist/

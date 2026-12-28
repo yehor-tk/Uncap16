@@ -32,11 +32,13 @@ The test laptop then held 45 W on the CPU and 70 W on the GPU together. No BIOS 
 
 You need Windows 11, the NVIDIA driver and [PawnIO](https://pawnio.eu) in its default folder.
 
-1. Run `build.cmd`. It uses the compiler that comes with Windows.
-2. Start `Uncap16.exe` as administrator, with the two `.bin` files next to it.
-3. Turn on **Start with Windows** in Settings.
+1. Download the zip from the [latest release](https://github.com/yehor-tk/Uncap16/releases/latest) and unpack it.
+2. Start `Uncap16.exe` and allow admin rights. Keep the two `.bin` files next to it. Windows may warn about an unknown publisher, because the app is not signed.
+3. Turn on **Start with Windows** in Settings. This also copies the app to `C:\Program Files\Uncap16`.
 
-To update an installed copy, also one that is still called A16 Control, run `build.cmd`, then `install.ps1`. `test.cmd` runs the tests and changes nothing on the laptop. Settings and logs are in `C:\ProgramData\Uncap16`.
+To update an installed copy, also one that is still called A16 Control, unpack the new zip, right-click `install.ps1` and choose **Run with PowerShell**. Settings and logs are in `C:\ProgramData\Uncap16`.
+
+To build it yourself, run `build.cmd`; it uses the compiler that comes with Windows. `test.cmd` runs the tests and changes nothing on the laptop.
 
 ## Modes
 
@@ -61,10 +63,10 @@ The iGPU is the Intel graphics inside the CPU, the dGPU the NVIDIA card. Choose 
 | GPU mode | What it does |
 |---|---|
 | Hybrid | The dGPU works when needed |
-| iGPU only | The dGPU has no power. A screen on the HDMI port goes dark |
+| iGPU only | The dGPU has no power. **A screen on the HDMI port does not work** |
 | dGPU only | The laptop screen runs on the dGPU. Changes at the next restart, also on the way back |
 
-**iGPU only on battery** turns the dGPU off in Hybrid while unplugged. It waits until the dGPU is idle and no external screen uses it.
+**iGPU only on battery** turns the dGPU off in Hybrid while unplugged. It waits until no full-screen game is in front and the dGPU is idle. **A screen on the HDMI port does not work** until the charger is back.
 
 "Off" survives a restart, and Exit turns the dGPU on again. If the app crashed while it was off, start the app and choose Hybrid.
 
@@ -76,7 +78,6 @@ The report only reads. It contains no serial numbers, user name or computer name
 
 ## Not tested yet
 
-- "iGPU only on battery"
 - The overlay in games with BattlEye
 - "100 % once" charging
 - The report on other laptops
