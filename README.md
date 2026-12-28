@@ -82,10 +82,6 @@ The report only reads. It contains no serial numbers, user name or computer name
 - "100 % once" charging
 - The report on other laptops
 
-## Support
-
-The app is free. If it helped you, you can [support me on Donatello](https://donatello.to/YehorTK).
-
 ## License
 
 The code is under the [MIT license](LICENSE). `IntelMSR.bin` and `LpcACPIEC.bin` are not part of that: they are unmodified modules from [PawnIO.Modules](https://github.com/namazso/PawnIO.Modules), copyright namazso, under the [LGPL 2.1 or later](licenses/LGPL-2.1.txt). The [PawnIO](https://github.com/namazso/PawnIO) driver is not included.
