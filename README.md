@@ -76,8 +76,7 @@ The report only reads. It contains no serial numbers, user name or computer name
 
 ## Not tested yet
 
-- "iGPU only on battery" and "dGPU only"
-- Unplugging and running on battery, sleep and resume
+- "iGPU only on battery"
 - The overlay in games with BattlEye
 - "100 % once" charging
 - The report on other laptops

@@ -2,7 +2,7 @@
 
 Read from GiMATE's service (GBT_NbSrv 26.09.07.01) and the ACPI tables of BIOS FB03.
 
-Tested on the laptop on 2026-12-26 with 1.5.1: "iGPU only" with an external screen on the HDMI port, and back to Hybrid. Not tested yet: "iGPU only on battery" and "dGPU only".
+Tested on the laptop on 2026-12-26 with 1.5.1: "iGPU only" with an external screen on the HDMI port, and back to Hybrid. "dGPU only" works too, after the restart it needs (confirmed on 2026-12-28 with 1.6.1). Not tested yet: "iGPU only on battery".
 
 ## Commands
 
